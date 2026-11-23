@@ -1,0 +1,45 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="iFIC.Launcher.App.LauncherApp" RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="#14171D" />
+      <Setter Property="Foreground" Value="#ECEFF5" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="Background" Value="#262D37" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#EAB36A" />
+      <Setter Property="Foreground" Value="#21180F" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="#305487" />
+      <Setter Property="Foreground" Value="#F2F7FF" />
+    </Style>
+    <Style Selector="Button.nav">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Height" Value="42" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#ABB6C8" />
+    </Style>
+    <Style Selector="Button.nav.selected">
+      <Setter Property="Background" Value="#22344D" />
+      <Setter Property="Foreground" Value="#D4E6FF" />
+    </Style>
+    <Style Selector="TextBox, ComboBox, NumericUpDown">
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ProgressBar">
+      <Setter Property="Height" Value="3" />
+      <Setter Property="Foreground" Value="#75A9EC" />
+    </Style>
+  </Application.Styles>
+</Application>

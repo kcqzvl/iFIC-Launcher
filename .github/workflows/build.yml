@@ -1,0 +1,47 @@
+name: Build and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: macos-15-intel
+            rid: osx-x64
+          - os: macos-15
+            rid: osx-arm64
+          - os: ubuntu-22.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test -c Release
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          ./packaging/package.ps1
+      - if: runner.os == 'macOS'
+        run: |
+          brew install librsvg
+          bash packaging/package.sh "${{ matrix.rid }}"
+      - if: runner.os == 'Linux'
+        run: |
+          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool" bash packaging/package.sh linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iFIC-Launcher-${{ matrix.rid }}
+          path: artifacts/*.*
+          if-no-files-found: error

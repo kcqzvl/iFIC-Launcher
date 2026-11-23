@@ -1,0 +1,6 @@
+bin/
+obj/
+artifacts/
+.ifc-build/
+TestResults/
+*.user

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>iFIC-Launcher</AssemblyName>
+    <RootNamespace>iFIC.Launcher.App</RootNamespace>
+    <Product>iFIC Launcher</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <ProjectReference Include="../iFIC.Launcher.Core/iFIC.Launcher.Core.csproj" />
+  </ItemGroup>
+</Project>

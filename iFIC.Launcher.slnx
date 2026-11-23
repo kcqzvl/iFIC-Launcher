@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/iFIC.Launcher.Core/iFIC.Launcher.Core.csproj" />
+  <Project Path="src/iFIC.Launcher.App/iFIC.Launcher.App.csproj" />
+  <Project Path="tests/iFIC.Launcher.Tests/iFIC.Launcher.Tests.csproj" />
+</Solution>

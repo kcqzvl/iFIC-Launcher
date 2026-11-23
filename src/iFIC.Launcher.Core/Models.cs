@@ -1,0 +1,52 @@
+namespace iFIC.Launcher.Core;
+
+public enum LoaderKind { Vanilla, Fabric, Quilt, Forge, NeoForge }
+public enum AccountKind { Offline, Microsoft }
+public enum ResourceKind { Mod, ResourcePack, Shader }
+
+public sealed record InstanceConfig(
+    Guid Id, string Name, string GameVersion, LoaderKind Loader, string? LoaderVersion,
+    string? JavaPath = null, int MemoryMiB = 4096, string[]? JvmArguments = null,
+    bool Installed = false, DateTimeOffset? LastPlayed = null);
+
+public sealed record AccountProfile(Guid Id, AccountKind Kind, string Name, Guid PlayerId);
+public sealed record LaunchIdentity(AccountProfile Profile, string AccessToken);
+public sealed record GameVersion(string Id, string Type, string Url, string? Sha1);
+public sealed record LoaderVersion(string Id, bool Stable, string? Coordinate = null);
+public sealed record OperationProgress(string Message, int Completed = 0, int Total = 0);
+public sealed record LocalResource(string Name, string Path, bool Enabled, long Size);
+public sealed record ResourceProject(string Id, string Title, string Description, string Slug);
+public sealed record ResourceDependency(string? ProjectId, string? VersionId, string Type);
+public sealed record ResourceFile(string Name, string Url, string Sha512, long Size, bool Primary);
+public sealed record ResourceVersion(string Id, string Name, string Number, string ProjectId,
+    string[] GameVersions, string[] Loaders, ResourceFile[] Files, ResourceDependency[] Dependencies);
+
+public sealed record LauncherSettings(string GameDirectory, string Language = "zh-CN",
+    bool UseMirror = false, int ParallelDownloads = 8, string? MicrosoftClientId = null,
+    Guid? SelectedInstance = null, Guid? SelectedAccount = null);
+
+public sealed class LauncherPaths(string dataDirectory)
+{
+    public string DataDirectory { get; } = Path.GetFullPath(dataDirectory);
+    public string DefaultGameDirectory => Path.Combine(DataDirectory, "game");
+    public string Logs => Path.Combine(DataDirectory, "logs");
+    public string Config => Path.Combine(DataDirectory, "launcher.json");
+
+    public static LauncherPaths Default()
+    {
+        if (OperatingSystem.IsMacOS())
+            return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library", "Application Support", "iFIC Launcher"));
+        if (OperatingSystem.IsLinux())
+        {
+            var xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            var parent = !string.IsNullOrWhiteSpace(xdg) && Path.IsPathFullyQualified(xdg)
+                ? xdg : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+            return new(Path.Combine(parent, "ific-launcher"));
+        }
+        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "iFIC Launcher"));
+    }
+}
+
+public sealed record LauncherState(int SchemaVersion, LauncherSettings Settings,
+    InstanceConfig[] Instances, AccountProfile[] Accounts);
