@@ -10,4 +10,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <ProjectReference Include="../iFIC.Launcher.Core/iFIC.Launcher.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

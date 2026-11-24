@@ -40,3 +40,7 @@ dotnet run --project src/iFIC.Launcher.App
 截至 2026-11-23，Windows 11 x64 已验证启动器窗口和 Minecraft 游戏初始化。Minecraft 1.21.1 的原版、Fabric、Quilt、Forge、NeoForge 均通过 Java 21 启动测试，Minecraft 1.12.2 原版通过 Java 8 启动测试。Linux x64 和两种 macOS 架构已完成自包含构建，实际桌面与游戏运行仍待对应设备验证。Microsoft 设备码登录和高 DPI 布局尚未完成实测。
 
 版本文件与资源来自 Mojang 和各加载器上游。MinecraftLaunch 4.0.7 处理 Microsoft 登录的设备码和 Xbox／Minecraft 令牌交换。启动器自身管理校验、续传、实例隔离和进程参数。
+
+## 开源许可证
+
+iFIC Launcher 的源码采用 [MIT License](LICENSE)。第三方组件仍按各自的许可证分发，Minecraft 游戏文件和资源遵循其权利方的条款。
