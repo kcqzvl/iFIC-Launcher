@@ -274,7 +274,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
             ["version_type"] = metadata.Type, ["game_directory"] = gameDir,
             ["assets_root"] = Path.Combine(root, "assets"), ["assets_index_name"] = metadata.AssetId,
             ["game_assets"] = Path.Combine(root, "assets", "virtual", metadata.AssetId),
-            ["natives_directory"] = natives, ["launcher_name"] = "iFIC Launcher", ["launcher_version"] = "0.1.0",
+            ["natives_directory"] = natives, ["launcher_name"] = "iFIC Launcher", ["launcher_version"] = "0.1.0beta",
             ["classpath"] = classpath, ["classpath_separator"] = Path.PathSeparator.ToString(),
             ["library_directory"] = Path.Combine(root, "libraries"), ["libraries_directory"] = Path.Combine(root, "libraries"),
             ["primary_jar"] = jar

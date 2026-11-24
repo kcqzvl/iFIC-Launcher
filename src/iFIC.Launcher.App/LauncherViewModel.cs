@@ -21,7 +21,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             ConnectTimeout = TimeSpan.FromSeconds(15),
             PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         }) { Timeout = TimeSpan.FromSeconds(60) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("iFIC-Launcher/0.1.0");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("iFIC-Launcher/0.1.0beta");
         var downloads = new Downloads(http);
         Catalog = new(http, downloads);
         Instances = new();

@@ -1,4 +1,4 @@
-#define Version "0.1.0"
+#define Version "0.1.0beta"
 [Setup]
 AppId=iFIC.Launcher
 AppName=iFIC Launcher

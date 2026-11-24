@@ -1,4 +1,4 @@
-# iFIC Launcher
+# iFIC Launcher 0.1.0beta
 
 //本启动器全程使用Vibe Coding制作。
 //作者念念碎：服务器的朋友们推荐我用ai写点什么，有啥bug都写issue里吧！能修就修了，不会修我也会抽空回复+可以的话请外援的！
