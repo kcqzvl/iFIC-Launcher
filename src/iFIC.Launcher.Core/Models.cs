@@ -3,11 +3,16 @@ namespace iFIC.Launcher.Core;
 public enum LoaderKind { Vanilla, Fabric, Quilt, Forge, NeoForge }
 public enum AccountKind { Offline, Microsoft }
 public enum ResourceKind { Mod, ResourcePack, Shader }
+public enum ThemeMode { Wallpaper, Default, Custom }
+public enum SurfaceMaterial { Acrylic, Transparent, Blur, Mica }
+public sealed record ThemeLayerSettings(string? Color, int Opacity, SurfaceMaterial Material, int SaturationOpacity = 0,
+    int BlurStrength = 60);
+public sealed record MemoryAllocationSettings(bool Automatic = true, int CustomMiB = 4096, bool CollectBeforeLaunch = false);
 
 public sealed record InstanceConfig(
     Guid Id, string Name, string GameVersion, LoaderKind Loader, string? LoaderVersion,
     string? JavaPath = null, int MemoryMiB = 4096, string[]? JvmArguments = null,
-    bool Installed = false, DateTimeOffset? LastPlayed = null);
+    bool Installed = false, DateTimeOffset? LastPlayed = null, bool? OverrideMemory = null);
 
 public sealed record AccountProfile(Guid Id, AccountKind Kind, string Name, Guid PlayerId);
 public sealed record LaunchIdentity(AccountProfile Profile, string AccessToken);
@@ -23,7 +28,12 @@ public sealed record ResourceVersion(string Id, string Name, string Number, stri
 
 public sealed record LauncherSettings(string GameDirectory, string Language = "zh-CN",
     bool UseMirror = false, int ParallelDownloads = 8, string? MicrosoftClientId = null,
-    Guid? SelectedInstance = null, Guid? SelectedAccount = null);
+    Guid? SelectedInstance = null, Guid? SelectedAccount = null,
+    string? WallpaperPath = null, ThemeMode Theme = ThemeMode.Wallpaper, string? CustomThemeColor = null,
+    int ThemeOpacity = 100, SurfaceMaterial Material = SurfaceMaterial.Acrylic,
+    ThemeLayerSettings? PageTheme = null, ThemeLayerSettings? SecondaryTheme = null,
+    ThemeLayerSettings? BackgroundTheme = null, ThemeLayerSettings? ContentTheme = null,
+    string? LauncherTitle = null, MemoryAllocationSettings? MemoryAllocation = null);
 
 public sealed class LauncherPaths(string dataDirectory)
 {

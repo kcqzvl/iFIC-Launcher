@@ -9,12 +9,16 @@ public sealed class GameCatalog(HttpClient http, Downloads downloads)
     private readonly SemaphoreSlim indexLock = new(1);
     private GameVersion[]? cache;
 
-    public async Task<GameVersion[]> VersionsAsync(CancellationToken token)
+    public Task<GameVersion[]> VersionsAsync(CancellationToken token) => ReadVersionsAsync(false, token);
+
+    public Task<GameVersion[]> RefreshVersionsAsync(CancellationToken token) => ReadVersionsAsync(true, token);
+
+    private async Task<GameVersion[]> ReadVersionsAsync(bool refresh, CancellationToken token)
     {
         await indexLock.WaitAsync(token);
         try
         {
-            if (cache is not null) return cache;
+            if (!refresh && cache is not null) return cache;
             using var manifest = await downloads.JsonAsync(ManifestUrl, token);
             return cache = manifest.RootElement.GetProperty("versions").EnumerateArray()
                 .Select(x => new GameVersion(x.String("id")!, x.String("type")!, x.String("url")!, x.String("sha1")))

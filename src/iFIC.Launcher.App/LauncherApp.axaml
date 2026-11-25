@@ -3,35 +3,54 @@
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Window">
-      <Setter Property="Background" Value="#14171D" />
-      <Setter Property="Foreground" Value="#ECEFF5" />
+      <Setter Property="Background" Value="#12163B" />
+      <Setter Property="Foreground" Value="#F0F2FF" />
       <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontFamily" Value="$Default" />
     </Style>
     <Style Selector="Button">
       <Setter Property="MinHeight" Value="34" />
-      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="12,6" />
-      <Setter Property="Background" Value="#262D37" />
+      <Setter Property="Background" Value="#484D87E8" />
+      <Setter Property="Foreground" Value="#F0F2FF" />
     </Style>
     <Style Selector="Button.primary">
       <Setter Property="Background" Value="#EAB36A" />
       <Setter Property="Foreground" Value="#21180F" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Button.launch">
+      <Setter Property="Background" Value="#484D87E8" />
+      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="BorderBrush" Value="#AAB9FF66" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <Style Selector="Button.accent">
-      <Setter Property="Background" Value="#305487" />
-      <Setter Property="Foreground" Value="#F2F7FF" />
+      <Setter Property="Background" Value="#484D87E8" />
+      <Setter Property="Foreground" Value="#F0F2FF" />
     </Style>
     <Style Selector="Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="Height" Value="42" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#ABB6C8" />
+      <Setter Property="Foreground" Value="#AAB9FF" />
     </Style>
     <Style Selector="Button.nav.selected">
-      <Setter Property="Background" Value="#22344D" />
-      <Setter Property="Foreground" Value="#D4E6FF" />
+      <Setter Property="Background" Value="#484D87E8" />
+      <Setter Property="Foreground" Value="#F0F2FF" />
+    </Style>
+    <Style Selector="Button.window-button">
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#D3D9FF" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Button.window-button.close:pointerover">
+      <Setter Property="Background" Value="#B34B6B" />
     </Style>
     <Style Selector="TextBox, ComboBox, NumericUpDown">
       <Setter Property="MinHeight" Value="36" />
@@ -39,7 +58,7 @@
     </Style>
     <Style Selector="ProgressBar">
       <Setter Property="Height" Value="3" />
-      <Setter Property="Foreground" Value="#75A9EC" />
+      <Setter Property="Foreground" Value="#AAB9FF" />
     </Style>
   </Application.Styles>
 </Application>

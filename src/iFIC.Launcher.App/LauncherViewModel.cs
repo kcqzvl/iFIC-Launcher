@@ -60,12 +60,12 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     internal bool Chinese => State.Settings.Language != "en";
     internal string T(string zh, string en) => Chinese ? zh : en;
 
-    internal async Task RunAsync(Func<IProgress<OperationProgress>, CancellationToken, Task> action)
+    internal async Task RunAsync(Func<IProgress<OperationProgress>, CancellationToken, Task> action, string initialStage = "Working")
     {
         if (operation is not null) return;
         using var cancellation = new CancellationTokenSource();
         operation = cancellation;
-        Progress = new("Working");
+        Progress = new(initialStage);
         Message = null;
         Notify(nameof(Busy));
         try
@@ -112,9 +112,10 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
                 instance = instance with { Installed = false };
                 UpdateInstance(instance);
             }
-            await game.InstallAsync(instance, State.Settings, progress, token);
+            var settings = State.Settings;
+            await Task.Run(() => game.InstallAsync(instance, settings, progress, token), token);
             UpdateInstance(instance with { Installed = true });
-            Post(T("安装完成，可以启动", "Installation complete"));
+            Post(T("安装完毕", "Installation complete"));
         });
     }
 
@@ -125,21 +126,25 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             RecentLogs.Clear();
             LastLaunch = null;
             var identity = await Accounts.IdentityAsync(account, State.Settings.MicrosoftClientId, token);
-            LastLaunch = await game.LaunchAsync(instance, State.Settings, identity,
-                new Progress<string>(line =>
-                {
-                    if (RecentLogs.Count >= 500) RecentLogs.RemoveAt(0);
-                    RecentLogs.Add(line);
-                    LogReceived?.Invoke(line);
-                }), progress, () =>
-                {
-                    GameRunning = true;
-                    Notify(nameof(GameRunning));
-                }, token);
+            var settings = State.Settings;
+            var logs = new Progress<string>(line =>
+            {
+                if (RecentLogs.Count >= 500) RecentLogs.RemoveAt(0);
+                RecentLogs.Add(line);
+                LogReceived?.Invoke(line);
+            });
+            IProgress<bool> started = new Progress<bool>(_ =>
+            {
+                if (operation?.Token != token || token.IsCancellationRequested) return;
+                GameRunning = true;
+                Notify(nameof(GameRunning));
+            });
+            LastLaunch = await Task.Run(() => game.LaunchAsync(instance, settings, identity,
+                logs, progress, () => started.Report(true), token), token);
             UpdateInstance(instance with { LastPlayed = DateTimeOffset.UtcNow });
             Post(T($"游戏已退出，退出码 {LastLaunch.ExitCode}", $"Game exited with code {LastLaunch.ExitCode}"),
                 LastLaunch.ExitCode != 0);
-        });
+        }, "Launch");
     }
 
     internal void SelectInstance(Guid id) => Save(State with { Settings = State.Settings with { SelectedInstance = id } });

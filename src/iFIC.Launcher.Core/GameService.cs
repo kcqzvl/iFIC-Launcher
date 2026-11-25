@@ -230,7 +230,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
     public async Task<LaunchResult> LaunchAsync(InstanceConfig instance, LauncherSettings settings, LaunchIdentity identity,
         IProgress<string>? log, IProgress<OperationProgress>? progress, Action? started, CancellationToken token)
     {
-        if (!instance.Installed) throw new InvalidOperationException("Install this instance before launching.");
+        if (!instance.Installed) throw new InvalidOperationException("Install this version before launching.");
         using var lease = instances.Enter(instance.Id);
         var root = settings.GameDirectory;
         var vanilla = await GameMetadata.ReadAsync(VersionFile(root, instance.GameVersion, "json"), token);
@@ -290,7 +290,9 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
             }
             return value;
         }
-        info.ArgumentList.Add("-Xmx" + Math.Clamp(instance.MemoryMiB, 512, 65536) + "M");
+        if (settings.MemoryAllocation?.CollectBeforeLaunch == true)
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+        info.ArgumentList.Add("-Xmx" + GameMemory.Resolve(instance, settings, GameMemory.Read()) + "M");
         var jvm = metadata.Arguments("jvm").ToArray();
         if (OperatingSystem.IsMacOS() && !jvm.Contains("-XstartOnFirstThread")) info.ArgumentList.Add("-XstartOnFirstThread");
         if (!jvm.Contains("-cp") && !jvm.Contains("-classpath"))

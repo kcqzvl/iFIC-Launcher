@@ -11,7 +11,7 @@ public sealed class InstanceService
     public IDisposable Enter(Guid id)
     {
         if (!busy.TryAdd(id, 0))
-            throw new InvalidOperationException("An operation is already running for this instance.");
+            throw new InvalidOperationException("An operation is already running for this version.");
         return new Lease(() => busy.TryRemove(id, out _));
     }
 
@@ -39,7 +39,7 @@ public sealed class InstanceService
         var name = new DirectoryInfo(source).Name;
         var profile = Path.Combine(source, name + ".json");
         if (!File.Exists(profile))
-            throw new InvalidDataException("Choose an instance folder inside versions that contains its matching version JSON.");
+            throw new InvalidDataException("Choose a version folder inside versions that contains its matching version JSON.");
         await using var stream = File.OpenRead(profile);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token);
         var json = doc.RootElement;
@@ -78,7 +78,7 @@ public sealed class InstanceService
     }
 
     public static string ValidateName(string name) => name.Trim() is { Length: > 0 and <= 80 } value
-        ? value : throw new ArgumentException("Enter an instance name between 1 and 80 characters.");
+        ? value : throw new ArgumentException("Enter a version name between 1 and 80 characters.");
 
     private static async Task CopyPlayerDataAsync(string source, string target, CancellationToken token)
     {

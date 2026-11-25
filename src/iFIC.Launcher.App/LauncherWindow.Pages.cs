@@ -12,40 +12,143 @@ namespace iFIC.Launcher.App;
 internal sealed partial class LauncherWindow
 {
     private string gameQuery = "";
-    private bool showSnapshots;
+    private enum VersionGroup { Release, Snapshot, Legacy, AprilFools }
+    private readonly HashSet<VersionGroup> expandedVersions = [];
+    private CancellationTokenSource? versionRefresh;
+    private bool versionRefreshFailed;
+    private Action<bool>? updateDownloadPage;
+    private Button? settingsSave;
     private string modrinthQuery = "";
     private ResourceProject[] searchResults = [];
 
     private void DownloadsPage()
     {
-        Heading(T("下载", "Downloads"), Button(T("刷新版本", "Load versions"), async () =>
-        {
-            await model.RunAsync(async (_, token) => versions = await model.Catalog.VersionsAsync(token));
-        }, "accent", "download"));
-        if (versions.Length == 0)
-        {
-            page.Children.Add(Empty(T("尚未加载 Minecraft 版本", "Minecraft versions have not been loaded"), "download"));
-            return;
-        }
-        var search = new TextBox { PlaceholderText = T("搜索版本", "Filter versions"), Text = gameQuery };
-        var snapshots = new CheckBox { Content = T("显示快照与旧版", "Include snapshots and legacy builds"), IsChecked = showSnapshots };
+        var refreshTitle = Label(T("刷新版本", "Refresh versions"));
+        var refresh = Button(T("刷新版本", "Refresh versions"), RefreshDownloadVersionsAsync, "accent", available: true);
+        refresh.Content = Inline(8, Icon("download", 16), refreshTitle);
+        Heading(T("下载", "Downloads"), refresh);
+        var search = new TextBox { PlaceholderText = T("搜索版本", "Filter versions"), Text = gameQuery, IsEnabled = versions.Length > 0 };
+        var error = Label(T("无法刷新版本，请重试。", "Could not refresh versions. Try again."), Muted, 13);
         var list = new StackPanel { Spacing = 8 };
         search.TextChanged += (_, _) => { gameQuery = search.Text ?? ""; Load(); };
-        snapshots.IsCheckedChanged += (_, _) => { showSnapshots = snapshots.IsChecked == true; Load(); };
-        page.Children.Add(Bar(search, snapshots));
+        page.Children.Add(search);
+        page.Children.Add(error);
         page.Children.Add(list);
-        Load();
+        updateDownloadPage = Update;
+        Update(true);
+
+        void Update(bool rebuildList)
+        {
+            refresh.IsEnabled = versionRefresh is null;
+            var title = versionRefresh is null ? T("刷新版本", "Refresh versions") : T("正在刷新…", "Refreshing…");
+            refreshTitle.Text = title;
+            Avalonia.Automation.AutomationProperties.SetName(refresh, title);
+            search.IsEnabled = versions.Length > 0;
+            error.IsVisible = versionRefreshFailed;
+            if (rebuildList) Load();
+        }
 
         void Load()
         {
             list.Children.Clear();
-            var matching = versions.Where(x => (showSnapshots || x.Type == "release") &&
-                x.Id.Contains(gameQuery.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
-            foreach (var version in matching.Take(80))
-                list.Children.Add(Item(version.Type, version.Id, Button(T("选择", "Choose"), () => ConfigureInstance(version), icon: "plus")));
-            if (matching.Length == 0) list.Children.Add(Empty(T("没有匹配的游戏版本", "No matching versions"), "search"));
-            else if (matching.Length > 80) list.Children.Add(Label(T("用版本号缩小结果", "Enter a version number to narrow results"), Muted));
+            var query = gameQuery.Trim();
+            var matching = versions.Where(version => version.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToLookup(ClassifyVersion);
+            foreach (var group in Enum.GetValues<VersionGroup>())
+            {
+                var entries = matching[group].ToArray();
+                if (query.Length > 0 && entries.Length == 0) continue;
+                var title = group switch
+                {
+                    VersionGroup.Release => T("正式版", "Releases"),
+                    VersionGroup.Snapshot => T("快照", "Snapshots"),
+                    VersionGroup.Legacy => T("旧版", "Legacy versions"),
+                    _ => T("愚人节版本", "April Fools' versions")
+                };
+                var items = new StackPanel { Spacing = 6, Margin = new(0, 6, 0, 0) };
+                var displayed = 0;
+                var more = new Button { Content = T("显示更多版本", "Show more versions"), IsEnabled = !model.Busy };
+                more.Click += (_, _) => Append();
+                var open = query.Length > 0 || expandedVersions.Contains(group);
+                if (open) Append();
+                list.Children.Add(Panel(Disclosure(title, items, open, expanded =>
+                {
+                    if (query.Length == 0)
+                    {
+                        if (expanded) expandedVersions.Add(group);
+                        else expandedVersions.Remove(group);
+                    }
+                    if (expanded && items.Children.Count == 0) Append();
+                }, Label(entries.Length.ToString("N0"), Muted, 12)), 8));
+
+                void Append()
+                {
+                    items.Children.Remove(more);
+                    if (entries.Length == 0)
+                    {
+                    items.Children.Add(Label(versions.Length == 0 && versionRefresh is not null
+                        ? T("正在加载版本…", "Loading versions…") : T("暂无版本", "No versions available"), Muted));
+                        return;
+                    }
+                    foreach (var version in entries.Skip(displayed).Take(40))
+                    {
+                        var row = Button("", () => ConfigureInstance(version), available: true);
+                        StyleDownloadRow(row);
+                        row.Content = Bar(Label(version.Id, Pale, 14), Icon("download", 15, Blue));
+                        ToolTip.SetTip(row, T("点击此行选择并下载", "Click this row to select and download"));
+                        Avalonia.Automation.AutomationProperties.SetName(row,
+                            T($"选择并下载 {version.Id}", $"Select and download {version.Id}"));
+                        items.Children.Add(row);
+                        displayed++;
+                    }
+                    if (displayed < entries.Length) items.Children.Add(more);
+                }
+            }
+            if (list.Children.Count == 0)
+                list.Children.Add(Empty(T("没有匹配的游戏版本", "No matching versions"), "search"));
         }
+    }
+
+    private async Task RefreshDownloadVersionsAsync()
+    {
+        if (versionRefresh is not null) return;
+        using var request = new CancellationTokenSource();
+        versionRefresh = request;
+        versionRefreshFailed = false;
+        updateDownloadPage?.Invoke(false);
+        var listChanged = false;
+        try
+        {
+            var latest = await model.Catalog.RefreshVersionsAsync(request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            listChanged = !versions.SequenceEqual(latest);
+            versions = latest;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            versionRefreshFailed = true;
+        }
+        finally
+        {
+            versionRefresh = null;
+            if (!request.IsCancellationRequested) updateDownloadPage?.Invoke(listChanged || versions.Length == 0);
+        }
+    }
+
+    private static VersionGroup ClassifyVersion(GameVersion version)
+    {
+        // Mojang reports its April Fools builds as snapshots or releases.
+        if (version.Id is "2.0" or "2.0_blue" or "2.0_purple" or "2.0_red" or "15w14a" or "1.RV-Pre1"
+            or "3D Shareware v1.34" or "20w14infinite" or "20w14∞" or "22w13oneblockatatime" or "23w13a_or_b"
+            or "24w14potato" or "25w14craftmine" or "26w14a" or "26w14a_the_cutest")
+            return VersionGroup.AprilFools;
+        return version.Type switch
+        {
+            "release" => VersionGroup.Release,
+            "old_alpha" or "old_beta" => VersionGroup.Legacy,
+            _ => VersionGroup.Snapshot
+        };
     }
 
     private async Task ConfigureInstance(GameVersion game)
@@ -87,9 +190,9 @@ internal sealed partial class LauncherWindow
             }
         };
         var content = Stack(12, Field(T("游戏版本", "Game version"), Label(game.Id, Blue)),
-            Field(T("实例名称", "Instance name"), name), Field(T("加载器", "Loader"), loaders),
+            Field(T("版本名称", "Version name"), name), Field(T("加载器", "Loader"), loaders),
             Field(T("加载器版本", "Loader version"), builds), note);
-        var accepted = await Dialog(T("新建实例", "New instance"), content, T("创建并安装", "Create and install"));
+        var accepted = await Dialog(T("新建版本", "New version"), content, T("创建并安装", "Create and install"));
         listing?.Cancel();
         if (!accepted) return;
         var kind = (LoaderKind)loaders.SelectedIndex;
@@ -105,7 +208,7 @@ internal sealed partial class LauncherWindow
         Heading(T("资源", "Resources"));
         if (model.CurrentInstance is not { } instance)
         {
-            page.Children.Add(Empty(T("请先创建实例", "Create an instance first"), "boxes"));
+            page.Children.Add(Empty(T("请先创建版本", "Create a version first"), "boxes"));
             return;
         }
         var category = Row();
@@ -179,7 +282,7 @@ internal sealed partial class LauncherWindow
         page.Children.Add(Label("Modrinth", Pale, 17, FontWeight.SemiBold, new(0, 10, 0, 0)));
         if (resourceKind == ResourceKind.Mod && instance.Loader == LoaderKind.Vanilla)
         {
-            page.Children.Add(Label(T("搜索模组需要选择带加载器的实例。", "Select an instance with a loader to search for mods."), Muted));
+            page.Children.Add(Label(T("搜索模组需要选择带加载器的版本。", "Select a version with a loader to search for mods."), Muted));
             return;
         }
         var query = new TextBox { Text = modrinthQuery, PlaceholderText = T("搜索兼容资源", "Search compatible projects") };
@@ -328,6 +431,22 @@ internal sealed partial class LauncherWindow
     private void SettingsPage()
     {
         Heading(T("设置", "Settings"));
+        page.Children.Add(AppearanceSettings());
+        var titleLabel = T("启动器标题", "Launcher title");
+        var title = new TextBox { Text = LauncherTitle, PlaceholderText = DefaultLauncherTitle };
+        Avalonia.Automation.AutomationProperties.SetName(title, titleLabel);
+        title.TextChanged += (_, _) =>
+        {
+            var current = title.Text ?? "";
+            var limited = LimitTitle(current);
+            if (current == limited) return;
+            var caret = Math.Min(title.CaretIndex, limited.Length);
+            title.Text = limited;
+            title.CaretIndex = caret;
+        };
+        page.Children.Add(Field(titleLabel, title));
+        var (memoryPanel, readMemory) = MemorySettings();
+        page.Children.Add(memoryPanel);
         var directory = new TextBox { Text = Settings.GameDirectory };
         var pick = ActionIcon(T("选择游戏目录", "Choose game directory"), "folder", async () =>
         {
@@ -339,8 +458,9 @@ internal sealed partial class LauncherWindow
         var mirror = new CheckBox { Content = T("启用 BMCLAPI 镜像", "Enable the BMCLAPI mirror"), IsChecked = Settings.UseMirror };
         var threads = new NumericUpDown { Minimum = 1, Maximum = 32, Value = Settings.ParallelDownloads, Increment = 1 };
         var client = new TextBox { Text = Settings.MicrosoftClientId, PlaceholderText = "00000000-0000-0000-0000-000000000000" };
-        var save = Button(T("保存设置", "Save settings"), async () =>
+        settingsSave = Button(T("保存设置", "Save settings"), async () =>
         {
+            if (model.Busy) return;
             var path = directory.Text?.Trim() ?? "";
             if (!System.IO.Path.IsPathFullyQualified(path)) throw new ArgumentException(T("请输入完整游戏目录。", "Enter the absolute game directory."));
             path = System.IO.Path.GetFullPath(path);
@@ -350,20 +470,28 @@ internal sealed partial class LauncherWindow
                 model.State.Instances.Length > 0)
             {
                 if (!await Dialog(T("切换游戏目录", "Change game directory"),
-                    Label(T("切换后，原目录中的实例和存档仍保留。新目录中的实例需要重新安装。",
-                        "The old directory retains its instances and saves. Install the instances again in the new directory.")))) return;
+                    Label(T("切换后，原目录中的版本和存档仍保留。新目录中的版本需要重新安装。",
+                        "The old directory retains its versions and saves. Install the versions again in the new directory.")))) return;
                 model.SwitchGameDirectory(path);
             }
-            model.SaveSettings(Settings with { GameDirectory = path, Language = language.SelectedIndex == 1 ? "en" : "zh-CN",
+            var selectedLanguage = language.SelectedIndex == 1 ? "en" : "zh-CN";
+            var languageChanged = selectedLanguage != Settings.Language;
+            model.SaveSettings(Settings with { GameDirectory = path, Language = selectedLanguage,
                 UseMirror = mirror.IsChecked == true, ParallelDownloads = (int)(threads.Value ?? 8),
-                MicrosoftClientId = string.IsNullOrEmpty(id) ? null : id });
+                MicrosoftClientId = string.IsNullOrEmpty(id) ? null : id,
+                LauncherTitle = LimitTitle(title.Text?.Trim() ?? ""), MemoryAllocation = readMemory() });
+            UpdateLauncherTitle();
+            title.Text = LauncherTitle;
             model.Post(T("设置已保存", "Settings saved"));
+            if (languageChanged) Render();
         }, "accent", "check");
         page.Children.Add(Field(T("游戏目录", "Game directory"), Bar(directory, pick)));
         page.Children.Add(Field(T("显示语言", "Display language"), language));
         page.Children.Add(Field(T("并发下载数", "Concurrent downloads"), threads));
         page.Children.Add(mirror);
         page.Children.Add(Field("Microsoft Client ID", client));
-        page.Children.Add(Row(save, Button(T("打开日志目录", "Open log directory"), () => Open(model.Paths.Logs, true), icon: "folder")));
+        page.Children.Add(Row(settingsSave,
+            Button(T("打开日志目录", "Open log directory"), () => Open(model.Paths.Logs, true), icon: "folder", available: true),
+            Button(T("运行日志", "Game log"), ShowGameLog, icon: "file", available: true)));
     }
 }

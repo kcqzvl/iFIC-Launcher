@@ -8,10 +8,10 @@ iFIC Launcher 是面向 Minecraft Java 版的 Windows、macOS 和 Linux 桌面�
 ## 使用
 
 1. 打开 iFIC Launcher，在「账户」添加离线档案，或在「设置」填入具备 Minecraft Java 版登录权限的 Microsoft 公共客户端 ID，再进行设备码登录。
-2. 在「下载」加载版本。选好 Minecraft 版本、加载器及对应版本后，创建并安装实例。缺少匹配的 Java 时，启动器会下载 Mojang 提供的运行时。
-3. 从首页启动游戏。「实例」提供导入、复制、修复和单独的 Java 与内存设定。「资源」支持本地文件以及从 Modrinth 安装和更新。启动失败时可从首页查看游戏日志和崩溃报告。
+2. 在「下载」加载版本。选好 Minecraft 版本、加载器及对应版本后，创建并安装本地版本。缺少匹配的 Java 时，启动器会下载 Mojang 提供的运行时。
+3. 从首页启动游戏。「版本选择」提供导入、复制、修复和单独的 Java 与内存设定。「资源」支持本地文件以及从 Modrinth 安装和更新。启动失败时可从首页查看游戏日志和崩溃报告。
 
-离线档案可运行已安装且依赖完整的单人实例。导入支持含有同名版本 JSON 的已有 Minecraft 实例文件夹，例如 PCL2 或 HMCL 开启版本隔离后生成的目录。
+离线档案可运行已安装且依赖完整的单人游戏版本。导入支持含有同名版本 JSON 的已有 Minecraft 实例文件夹，例如 PCL2 或 HMCL 开启版本隔离后生成的目录。
 
 ## 构建与测试
 
@@ -39,7 +39,7 @@ dotnet run --project src/iFIC.Launcher.App
 
 截至 2026-11-23，Windows 11 x64 已验证启动器窗口和 Minecraft 游戏初始化。Minecraft 1.21.1 的原版、Fabric、Quilt、Forge、NeoForge 均通过 Java 21 启动测试，Minecraft 1.12.2 原版通过 Java 8 启动测试。Linux x64 和两种 macOS 架构已完成自包含构建，实际桌面与游戏运行仍待对应设备验证。Microsoft 设备码登录和高 DPI 布局尚未完成实测。
 
-版本文件与资源来自 Mojang 和各加载器上游。MinecraftLaunch 4.0.7 处理 Microsoft 登录的设备码和 Xbox／Minecraft 令牌交换。启动器自身管理校验、续传、实例隔离和进程参数。
+版本文件与资源来自 Mojang 和各加载器上游。MinecraftLaunch 4.0.7 处理 Microsoft 登录的设备码和 Xbox／Minecraft 令牌交换。启动器自身管理校验、续传、版本隔离和进程参数。
 
 ## 开源许可证
 

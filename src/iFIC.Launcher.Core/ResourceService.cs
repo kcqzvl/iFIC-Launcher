@@ -138,7 +138,7 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
     public async Task<ResourceInstallItem[]> PlanAsync(InstanceConfig instance, ResourceKind kind, ResourceProject project,
         ResourceVersion version, CancellationToken token)
     {
-        if (!Compatible(instance, kind, version)) throw new InvalidDataException("This Modrinth file is incompatible with the instance.");
+        if (!Compatible(instance, kind, version)) throw new InvalidDataException("This Modrinth file is incompatible with the selected version.");
         var plan = new List<ResourceInstallItem>();
         var visited = new Dictionary<string, int>(StringComparer.Ordinal);
         await AddRequiredAsync(project.Title, kind, version, optional: false);

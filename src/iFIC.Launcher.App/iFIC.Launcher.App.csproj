@@ -12,5 +12,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AvaloniaResource Include="Assets\1153402720.jpg" />
+    <AvaloniaResource Include="Assets\hanaei-avatar.png" />
+    <None Update="Assets\1153402720.jpg;Assets\hanaei-avatar.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
