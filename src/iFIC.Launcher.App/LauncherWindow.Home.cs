@@ -16,10 +16,17 @@ namespace iFIC.Launcher.App;
 
 internal sealed partial class LauncherWindow
 {
+    private const int AvatarTileSize = 98;
+    private const int DockSideMargin = 24;
+    private const int DockBottomMargin = 22;
+    private const int DockRowGap = 9;
+    private const int VersionTileHeight = 38;
+
     private void Home()
     {
         var instance = model.CurrentInstance;
         var launchLabel = instance is null ? T("浏览游戏版本", "Browse versions")
+            : !instance.Installed && instance.LocalVersion is not null ? T("修复本地版本", "Repair local version")
             : !instance.Installed ? T("安装版本", "Install version")
             : model.CurrentAccount is null ? T("选择账户", "Choose account")
             : T("开始游戏", "Play");
@@ -33,14 +40,26 @@ internal sealed partial class LauncherWindow
         });
         var face = new Image { Source = portrait, Width = 64, Height = 64 };
         RenderOptions.SetBitmapInterpolationMode(face, BitmapInterpolationMode.None);
+        var faceEffect = new DropShadowEffect { OffsetX = 0, OffsetY = 0, BlurRadius = 8, Opacity = .9 };
         avatar.Content = face;
         avatar.HorizontalContentAlignment = HorizontalAlignment.Center;
         avatar.VerticalContentAlignment = VerticalAlignment.Center;
-        var avatarHighlight = new AcrylicSurface(palette, null);
-        avatarHighlight.SetFrame(new(8), new(1));
-        var avatarBase = HomeTile(avatar, separateButton: true);
-        var avatarTile = new Grid { Children = { avatarBase, avatarHighlight, avatar } };
-        FollowButtonHighlight(avatar, avatarHighlight, resting: avatarBase);
+        var avatarHighlight = new Border { Background = palette.PageHighlight, CornerRadius = new(8) };
+        var avatarBase = HomeTile(avatar, separateButton: true, usesFrameTint: false);
+        var avatarTile = new Grid { Background = Brushes.Transparent, Children = { avatarBase, avatarHighlight, avatar } };
+        avatarTile.PointerEntered += (_, args) =>
+        {
+            if (args.Pointer.Type == PointerType.Mouse) UpdateFaceEffect();
+        };
+        avatarTile.PointerExited += (_, args) =>
+        {
+            if (args.Pointer.Type == PointerType.Mouse) face.Effect = null;
+        };
+        face.LayoutUpdated += (_, _) =>
+        {
+            if (face.Effect is not null) UpdateFaceEffect();
+        };
+        FollowButtonHighlight(avatar, avatarHighlight);
         Avalonia.Automation.AutomationProperties.SetName(avatar, launchLabel);
         var (avatarFeedback, confirmClick) = AddLaunchFeedback(avatar, emphasizeClick: true);
         confirmAvatarClick = confirmClick;
@@ -48,38 +67,38 @@ internal sealed partial class LauncherWindow
         var launch = MotionButton(launchLabel, () => LaunchFromHome(instance));
         launch.MinHeight = 30;
         launch.Padding = new(0);
-        var launchText = Label(launchLabel, Pale, 14, FontWeight.SemiBold);
+        var launchText = Label(launchLabel, 14, FontWeight.SemiBold);
         launch.Content = Inline(8, new Avalonia.Controls.Shapes.Path
         {
-            Data = Geometry.Parse("M0,0 L0,10 8,5 Z"), Width = 8, Height = 10, Fill = Pale
+            Data = Geometry.Parse("M0,0 L0,10 8,5 Z"), Width = 8, Height = 10, Fill = palette.IconInk
         }, launchText);
         launch.CornerRadius = new(5);
         AddLaunchFeedback(launch);
-        var instruction = Label(T("长按左滑切换账号", "Hold and drag left to switch accounts"), Muted, 11);
-        var hint = new SlidingPanel(revealToLeft: true, interactive: true, duration: 250)
+        var instruction = Label(T("长按左滑切换账号", "Hold and drag left to switch accounts"), 11);
+        var hint = new SlidingPanel(revealToLeft: true, interactive: true, duration: 210)
         {
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-            MinWidth = 174, Child = MotionSurface(Stack(3, launch, AcrylicRule(), instruction),
-                new(8, 0, 0, 8), new(11, 3, 12, 5))
+            MinWidth = 174, Child = MotionSurface(Stack(3, launch, AcrylicRule(palette.PageFrame), instruction),
+                new(8, 0, 0, 8), new(11, 3, 12, 5), ThemeLayer.Page, usesFrameTint: false)
         };
-        var accounts = new SlidingPanel(revealToLeft: true, interactive: true, duration: 245, closeDuration: 185)
+        var accounts = new SlidingPanel(revealToLeft: true, interactive: true, duration: 220, closeDuration: 165)
         {
-            Width = 245, Height = 98, HorizontalAlignment = HorizontalAlignment.Right
+            Width = 245, Height = AvatarTileSize, HorizontalAlignment = HorizontalAlignment.Right
         };
         JoinHomeTile(avatarBase, accounts, avatarHighlight);
 
         var dock = new Grid
         {
-            ColumnDefinitions = new("Auto,98"), RowDefinitions = new("98,38"), RowSpacing = 9,
-            Margin = new(0, 0, 24, 22), HorizontalAlignment = HorizontalAlignment.Right,
+            ColumnDefinitions = new($"*,{AvatarTileSize}"), RowDefinitions = new($"{AvatarTileSize},{VersionTileHeight}"),
+            RowSpacing = DockRowGap, Margin = new(DockSideMargin, 0, DockSideMargin, DockBottomMargin),
             VerticalAlignment = VerticalAlignment.Bottom
         };
         Place(dock, hint, 0, 0);
         Place(dock, accounts, 0, 0);
         Place(dock, avatarTile, 0, 1);
-        var versionPanel = new SlidingPanel(revealToLeft: true, interactive: true, duration: 265, closeDuration: 185)
+        var versionPanel = new SlidingPanel(revealToLeft: true, interactive: true, duration: 225, closeDuration: 165)
         {
-            HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 500, Height = 38
+            Height = VersionTileHeight
         };
         var versionPicker = HomeVersionPicker(instance, versionPanel);
         var versionTile = HomeTile(versionPicker, new(10, 0));
@@ -93,7 +112,7 @@ internal sealed partial class LauncherWindow
         {
             var busy = model.Busy;
             avatar.IsEnabled = launch.IsEnabled = versionPicker.IsEnabled = !busy;
-            launchText.Text = !busy ? launchLabel : model.GameRunning ? T("游戏运行中", "Game running")
+            launchText.Text = !busy ? launchLabel
                 : instance?.Installed == true ? T("正在启动…", "Starting…") : T("正在处理…", "Working…");
             if (!busy) return;
             accounts.Show(false);
@@ -171,6 +190,13 @@ internal sealed partial class LauncherWindow
             accounts.Show(false);
             versionPanel.Show(false);
         };
+
+        void UpdateFaceEffect()
+        {
+            var bounds = new Rect(avatarTile.TranslatePoint(default, WallpaperHost) ?? default, avatarTile.Bounds.Size);
+            faceEffect.Color = palette.AvatarShadowColor ?? AutomaticAvatarShadow(bounds);
+            face.Effect = faceEffect;
+        }
 
         void ShowHint() => hint.Show(avatar.IsEnabled && !accounts.IsOpen && !versionPanel.IsOpen);
 
@@ -250,20 +276,21 @@ internal sealed partial class LauncherWindow
                 content.Opacity = down ? .80 : 1;
             }
             else
-                button.Background = !enabled ? Brushes.Transparent : down ? palette.Frame
-                    : button.IsPointerOver || button.IsFocused ? palette.Highlight : Brushes.Transparent;
+                button.Background = !enabled ? Brushes.Transparent : down ? palette.PageFrame
+                    : button.IsPointerOver || button.IsFocused ? palette.PageHighlight : Brushes.Transparent;
         }
     }
 
     private Button HomeVersionPicker(InstanceConfig? instance, SlidingPanel panel)
     {
-        var label = Label(instance?.GameVersion ?? T("选择版本", "Versions"), Pale, 13, FontWeight.SemiBold);
+        var label = Label((instance?.LocalVersion is not null ? instance.Name : instance?.GameVersion) ??
+            T("选择版本", "Versions"), 13, FontWeight.SemiBold);
         label.TextWrapping = TextWrapping.NoWrap;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         var arrow = new RotateTransform();
         arrow.Transitions = new Transitions { new DoubleTransition { Property = RotateTransform.AngleProperty,
             Duration = TimeSpan.FromMilliseconds(200), Easing = new CubicEaseOut() } };
-        var chevron = Icon("chevron-left", 13, Pale);
+        var chevron = Icon("chevron-left", 13);
         chevron.RenderTransform = arrow;
         var picker = new Button { Content = Bar(label, chevron), IsEnabled = !model.Busy };
         picker.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -275,13 +302,13 @@ internal sealed partial class LauncherWindow
         };
 
         var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        var sharedVersions = model.State.Instances.GroupBy(version => version.GameVersion)
+        var available = model.Versions.ToArray();
+        var sharedVersions = available.GroupBy(version => version.GameVersion)
             .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet();
-        foreach (var version in model.State.Instances)
+        foreach (var version in available)
         {
             if (version.Id == instance?.Id) continue;
-            var title = Label(sharedVersions.Contains(version.GameVersion) ? version.Name : version.GameVersion,
-                Pale, 13, FontWeight.SemiBold);
+            var title = Label(version.LocalVersion is not null || sharedVersions.Contains(version.GameVersion) ? version.Name : version.GameVersion, 13, FontWeight.SemiBold);
             title.TextWrapping = TextWrapping.NoWrap;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             var option = MotionButton(version.Name, async () =>
@@ -323,15 +350,15 @@ internal sealed partial class LauncherWindow
         var thirdParty = MethodRow(unavailable, () => Task.CompletedTask, enabled: false);
         var methods = Stack(0, Method(first, AccountKind.Microsoft, Microsoft), AcrylicRule(),
             Method(second, AccountKind.Offline, AddOffline), AcrylicRule(), thirdParty);
-        return MotionSurface(AcrylicScroll(methods), new(8, 0, 0, 8), new(8, 6, 5, 6));
+        return MotionSurface(AcrylicScroll(methods), new(8, 0, 0, 8), new(8, 6, 5, 6), usesFrameTint: false);
 
         Button MethodRow(string name, Func<Task> action, bool enabled = true)
         {
             var button = MotionButton(name, action);
             button.IsEnabled &= enabled;
-            var arrow = Icon("chevron-left", 11, Muted);
+            var arrow = Icon("chevron-left", 11);
             arrow.RenderTransform = new RotateTransform(180);
-            button.Content = Bar(Label(name, enabled ? Pale : Muted, 13), arrow);
+            button.Content = Bar(Label(name, 13), arrow);
             button.Height = 41;
             HighlightOnHover(button);
             return button;
@@ -353,7 +380,7 @@ internal sealed partial class LauncherWindow
         var rows = new StackPanel();
         foreach (var profile in profiles)
         {
-            var title = Label(profile.Name, Pale, 13, FontWeight.SemiBold);
+            var title = Label(profile.Name, 13, FontWeight.SemiBold);
             title.TextWrapping = TextWrapping.NoWrap;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             var option = MotionButton(profile.Name, async () =>
@@ -362,7 +389,7 @@ internal sealed partial class LauncherWindow
                 await Task.Delay(panel.ClosingDuration);
                 if (home.IsVisualAncestorOf(panel) && !model.Busy) model.SelectAccount(profile.Id);
             });
-            option.Content = profile.Id == model.CurrentAccount?.Id ? Bar(title, Icon("check", 12, Pale)) : title;
+            option.Content = profile.Id == model.CurrentAccount?.Id ? Bar(title, Icon("check", 12)) : title;
             option.Height = rowHeight;
             option.CornerRadius = new(5);
             HighlightOnHover(option, palette.Highlight);
@@ -370,7 +397,7 @@ internal sealed partial class LauncherWindow
         }
         if (profiles.Length == 0)
             rows.Children.Add(new Border { Height = rowHeight, Padding = new(7),
-                Child = Label(T("暂无账号", "No accounts"), Pale, 13) });
+                Child = Label(T("暂无账号", "No accounts"), 13) });
         var accountScroll = AcrylicScroll(rows, rowHeight);
         accountScroll.Height = rowHeight;
         var initialIndex = Math.Max(0, Array.FindIndex(profiles, profile => profile.Id == model.CurrentAccount?.Id));
@@ -382,15 +409,15 @@ internal sealed partial class LauncherWindow
             SlidingPanel.FadeIn(methods, 130);
             return Task.CompletedTask;
         });
-        back.Content = Inline(3, Icon("chevron-left", 10, Muted), Label(method, Muted, 11));
+        back.Content = Inline(3, Icon("chevron-left", 10), Label(method, 11));
         back.MinHeight = 21;
         back.Padding = new(0);
         var addButton = MotionButton(T("添加新帐号", "Add account"), async () => { close(); await add(); });
-        addButton.Content = Inline(4, Icon("plus", 10, Pale), Label(T("添加新帐号", "Add account"), Pale, 11));
+        addButton.Content = Inline(4, Icon("plus", 10), Label(T("添加新帐号", "Add account"), 11));
         addButton.MinHeight = 22;
         addButton.Padding = new(2, 0);
         return MotionSurface(Stack(1, back, AcrylicRule(), accountScroll, AcrylicRule(), addButton),
-            new(8, 0, 0, 8), new(8, 5, 5, 4));
+            new(8, 0, 0, 8), new(8, 5, 5, 4), usesFrameTint: false);
     }
 
     private Button MotionButton(string title, Func<Task> action)
@@ -398,7 +425,7 @@ internal sealed partial class LauncherWindow
         var button = Button(title, action);
         button.Template = AcrylicSurface.ButtonTemplate;
         button.Background = Brushes.Transparent;
-        button.Foreground = Pale;
+        button.Foreground = palette.ButtonInk;
         button.Padding = new(7, 0);
         button.MinHeight = 32;
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -409,20 +436,25 @@ internal sealed partial class LauncherWindow
         return button;
     }
 
-    private Control MotionSurface(Control child, CornerRadius corners, Thickness padding)
+    private Control MotionSurface(Control child, CornerRadius corners, Thickness padding,
+        ThemeLayer layer = ThemeLayer.Secondary, bool usesFrameTint = true)
     {
-        var surface = new AcrylicSurface(palette, child, padding: padding);
+        var surface = new AcrylicSurface(palette, child, layer, padding, usesFrameTint);
         surface.SetFrame(corners, corners.TopLeft == 0 ? new(0, 1, 1, 1) : new(1, 1, 0, 1));
         return surface;
     }
 
-    private static void FollowButtonHighlight(Button button, AcrylicSurface highlight, bool selected = false,
-        AcrylicSurface? resting = null)
+    private static void FollowButtonHighlight(Button button, Control highlight, bool selected = false)
     {
         highlight.IsHitTestVisible = false;
         highlight.Opacity = selected ? 1 : 0;
-        highlight.Transitions = FadeTransitions();
-        if (resting is not null) resting.Transitions = FadeTransitions();
+        highlight.Transitions = new Transitions
+        {
+            new DoubleTransition
+            {
+                Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(100), Easing = new CubicEaseOut()
+            }
+        };
         button.PropertyChanged += (_, args) =>
         {
             if (args.Property == IsPointerOverProperty || args.Property == IsFocusedProperty ||
@@ -430,20 +462,12 @@ internal sealed partial class LauncherWindow
             {
                 var active = selected || button.IsEffectivelyEnabled && (button.IsPointerOver || button.IsFocused);
                 highlight.Opacity = active ? 1 : 0;
-                if (resting is not null) resting.Opacity = active ? 0 : 1;
-            }
-        };
-
-        static Transitions FadeTransitions() => new()
-        {
-            new DoubleTransition
-            {
-                Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(100), Easing = new CubicEaseOut()
             }
         };
     }
 
-    private AcrylicSurface HomeTile(Button button, Thickness padding = default, bool separateButton = false)
+    private AcrylicSurface HomeTile(Button button, Thickness padding = default, bool separateButton = false,
+        bool usesFrameTint = true)
     {
         button.Template = AcrylicSurface.ButtonTemplate;
         button.Background = Brushes.Transparent;
@@ -451,7 +475,8 @@ internal sealed partial class LauncherWindow
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.VerticalAlignment = VerticalAlignment.Stretch;
         button.Cursor = new Cursor(StandardCursorType.Hand);
-        var surface = new AcrylicSurface(palette, separateButton ? null : button, ThemeLayer.Page)
+        var surface = new AcrylicSurface(palette, separateButton ? null : button, ThemeLayer.Page,
+            usesFrameTint: usesFrameTint)
         {
             IsHitTestVisible = !separateButton
         };
@@ -459,7 +484,7 @@ internal sealed partial class LauncherWindow
         return surface;
     }
 
-    private static void JoinHomeTile(AcrylicSurface tile, SlidingPanel panel, AcrylicSurface? highlight = null)
+    private static void JoinHomeTile(AcrylicSurface tile, SlidingPanel panel, Border? highlight = null)
     {
         panel.PropertyChanged += (_, args) =>
         {
@@ -467,11 +492,11 @@ internal sealed partial class LauncherWindow
             CornerRadius corners = panel.IsVisible ? new(0, 8, 8, 0) : new(8);
             Thickness thickness = panel.IsVisible ? new(0, 1, 1, 1) : new(1);
             tile.SetFrame(corners, thickness);
-            highlight?.SetFrame(corners, thickness);
+            if (highlight is not null) highlight.CornerRadius = corners;
         };
     }
 
-    private Border AcrylicRule() => new() { Height = 1, Background = palette.Divider };
+    private Border AcrylicRule(IBrush? brush = null) => new() { Height = 1, Background = brush ?? palette.Divider };
 
     private void HighlightOnHover(Button button, IBrush? background = null)
     {
@@ -508,31 +533,50 @@ internal sealed partial class LauncherWindow
         else Navigate(Section.Accounts);
     }
 
-    private void RefreshLog()
-    {
-        if (logView is null) return;
-        logView.Text = string.Join(Environment.NewLine, model.RecentLogs.TakeLast(180));
-        logView.CaretIndex = logView.Text?.Length ?? 0;
-    }
-
     private async void ShowGameLog()
     {
         if (logView is not null) return;
         var actions = Row();
-        if (model.LastLaunch is { } last)
+        var path = model.LastGameLog;
+        if (path is null && Directory.Exists(model.Paths.Logs))
+            path = new DirectoryInfo(model.Paths.Logs).EnumerateFiles("game-*.log").MaxBy(file => file.CreationTimeUtc)?.FullName;
+        if (path is not null)
         {
-            actions.Children.Add(Button(T("完整日志", "Full log"), () => Open(last.LogPath), available: true));
-            if (last.CrashReport is { } crash)
+            actions.Children.Add(Button(T("完整日志", "Full log"), () => Open(path), available: true));
+            if (model.LastLaunch?.CrashReport is { } crash)
                 actions.Children.Add(Button(T("崩溃报告", "Crash report"), () => Open(crash), available: true));
         }
         logView = new TextBox { IsReadOnly = true, AcceptsReturn = true, Height = 260, FontSize = 12,
             TextWrapping = TextWrapping.Wrap, PlaceholderText = T("暂无运行日志", "No game log yet") };
-        RefreshLog();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) => RefreshLog();
         var dialog = new Window { Title = T("运行日志", "Game log"), Width = 620, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new Border { Padding = new(18), Child = Stack(8, logView, actions) } };
-        try { await dialog.ShowDialog(this); }
+        try
+        {
+            RefreshLog();
+            if (path is not null) timer.Start();
+            await dialog.ShowDialog(this);
+        }
         catch (Exception error) { model.Report(error); }
-        finally { logView = null; }
+        finally { timer.Stop(); logView = null; }
+
+        void RefreshLog()
+        {
+            if (path is null || logView is not { } view) return;
+            try
+            {
+                using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                input.Seek(Math.Max(0, input.Length - 128 * 1024), SeekOrigin.Begin);
+                using var reader = new StreamReader(input);
+                if (input.Position > 0) reader.ReadLine();
+                var text = string.Join(Environment.NewLine, reader.ReadToEnd().Split('\n').TakeLast(180));
+                if (view.Text == text) return;
+                view.Text = text;
+                view.CaretIndex = text.Length;
+            }
+            catch (IOException) { }
+        }
     }
 }

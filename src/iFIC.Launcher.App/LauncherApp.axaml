@@ -1,51 +1,77 @@
 <Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="iFIC.Launcher.App.LauncherApp" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="LauncherDialogBackground" Color="#12163B" />
+    <SolidColorBrush x:Key="LauncherTextForeground" Color="#F0F2FF" />
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Window">
-      <Setter Property="Background" Value="#12163B" />
-      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="Background" Value="{DynamicResource LauncherDialogBackground}" />
+      <Setter Property="Foreground" Value="{DynamicResource ButtonForeground}" />
+      <Setter Property="Icon" Value="{DynamicResource LauncherWindowIcon}" />
       <Setter Property="FontSize" Value="14" />
       <Setter Property="FontFamily" Value="$Default" />
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="NumericUpDown">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource LauncherTextForeground}" />
     </Style>
     <Style Selector="Button">
       <Setter Property="MinHeight" Value="34" />
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="12,6" />
-      <Setter Property="Background" Value="#484D87E8" />
-      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="Background" Value="{DynamicResource ButtonBackground}" />
+      <Setter Property="Foreground" Value="{DynamicResource ButtonForeground}" />
     </Style>
     <Style Selector="Button.primary">
-      <Setter Property="Background" Value="#EAB36A" />
-      <Setter Property="Foreground" Value="#21180F" />
+      <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.launch">
-      <Setter Property="Background" Value="#484D87E8" />
-      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="BorderBrush" Value="#AAB9FF66" />
+      <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Button.accent">
-      <Setter Property="Background" Value="#484D87E8" />
-      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
     </Style>
     <Style Selector="Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="Height" Value="42" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#AAB9FF" />
     </Style>
     <Style Selector="Button.nav.selected">
-      <Setter Property="Background" Value="#484D87E8" />
-      <Setter Property="Foreground" Value="#F0F2FF" />
+      <Setter Property="Background" Value="{DynamicResource ButtonBackgroundPointerOver}" />
     </Style>
     <Style Selector="Button.window-button">
       <Setter Property="MinHeight" Value="28" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#D3D9FF" />
       <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Padding" Value="0" />
     </Style>

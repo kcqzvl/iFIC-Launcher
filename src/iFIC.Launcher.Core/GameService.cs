@@ -26,26 +26,47 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
     public async Task InstallAsync(InstanceConfig instance, LauncherSettings settings,
         IProgress<OperationProgress>? progress, CancellationToken token)
     {
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
         await installationLock.WaitAsync(token);
         try
         {
             var root = settings.GameDirectory;
+            using var sharedFolderLease = settings.VersionIsolation ? null : instances.Enter(root, InstanceService.SharedGameFolderLock);
+            if (instance.LocalVersion is { } source)
+            {
+                var (metadata, localJar) = LocalVersions.Read(root, source);
+                await java.ResolveAsync(instance.JavaPath, metadata.Java, settings, true, progress, token);
+                await CompleteAsync(instance, settings, metadata, localJar, progress, download: true, token);
+                progress?.Report(new("Ready", 1, 1));
+                return;
+            }
+
             var version = (await catalog.VersionsAsync(token)).FirstOrDefault(x => x.Id == instance.GameVersion)
                 ?? throw new InvalidOperationException("The Minecraft version is unavailable.");
             var versionId = SafePath.Segment(version.Id);
-            var jsonPath = VersionFile(root, versionId, "json");
+            var standardJson = LocalVersions.FilePath(root, versionId, "json");
+            var jsonPath = ManagedVersionFile(root, versionId, "json");
+            var jar = ManagedVersionFile(root, versionId, "jar");
+            var versionDownload = new DownloadFile(version.Url, standardJson, Sha1: version.Sha1);
+            if (jsonPath == standardJson && File.Exists(standardJson) &&
+                !await Downloads.IsValidAsync(standardJson, versionDownload, token))
+            {
+                jsonPath = PrivateVersionFile(root, versionId, "json");
+                jar = PrivateVersionFile(root, versionId, "jar");
+            }
+            if (jsonPath != standardJson && instance.Loader is LoaderKind.Forge or LoaderKind.NeoForge)
+                throw new InvalidDataException("The loader installer requires an unmodified base version in this game directory.");
             await downloads.FetchAsync(new(version.Url, jsonPath, Sha1: version.Sha1), settings.UseMirror, token);
             var vanilla = await GameMetadata.ReadAsync(jsonPath, token);
             var baseMetadata = new GameMetadata(vanilla);
             var runtime = await java.ResolveAsync(instance.JavaPath, baseMetadata.Java, settings, true, progress, token);
-            await CompleteAsync(instance, settings, baseMetadata, progress, download: true, token);
+            await CompleteAsync(instance, settings, baseMetadata, jar, progress, download: true, token);
 
             if (instance.Loader != LoaderKind.Vanilla)
             {
                 await InstallLoaderAsync(instance, settings, runtime, progress, token);
                 var profile = await GameMetadata.ReadAsync(ProfileFile(root, instance), token);
-                await CompleteAsync(instance, settings, new(vanilla, profile), progress, download: true, token);
+                await CompleteAsync(instance, settings, new(vanilla, profile), jar, progress, download: true, token);
             }
 
             Directory.CreateDirectory(instances.Folder(root, instance));
@@ -96,7 +117,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
         var json = document.RootElement;
         if (json.TryGetProperty("versionInfo", out var versionInfo)) json = versionInfo;
         var generatedId = SafePath.Segment(json.String("id") ?? throw new InvalidDataException("The loader profile has no ID."));
-        var generatedFile = VersionFile(root, generatedId, "json");
+        var generatedFile = LocalVersions.FilePath(root, generatedId, "json");
 
         if (zip.GetEntry("install_profile.json") is { } installerProfile)
         {
@@ -151,27 +172,16 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
     }
 
     private async Task<LibraryDownload[]> CompleteAsync(InstanceConfig instance, LauncherSettings settings,
-        GameMetadata metadata, IProgress<OperationProgress>? progress, bool download, CancellationToken token)
+        GameMetadata metadata, string jar, IProgress<OperationProgress>? progress, bool download, CancellationToken token)
     {
         var root = settings.GameDirectory;
-        var clientInfo = metadata.Vanilla.GetProperty("downloads").GetProperty("client");
-        var client = new DownloadFile(clientInfo.String("url")!, VersionFile(root, instance.GameVersion, "jar"),
-            clientInfo.Number("size"), clientInfo.String("sha1"));
         var libraries = metadata.Libraries(root).ToArray();
-        var files = libraries.Select(x => x.File).Append(client).ToList();
-        DownloadFile? loggingFile = null;
-        if (metadata.Vanilla.TryGetProperty("logging", out var logging)
-            && logging.TryGetProperty("client", out var logClient) && logClient.TryGetProperty("file", out var logFile))
-        {
-            loggingFile = new(logFile.String("url")!, SafePath.Under(root, "assets/log_configs/" + logFile.String("id")),
-                logFile.Number("size"), logFile.String("sha1"));
+        var files = libraries.Select(x => x.File).Append(metadata.Client(jar)).ToList();
+        if (metadata.LoggingFile(root) is { } loggingFile)
             files.Add(loggingFile);
-        }
 
-        if (metadata.Vanilla.TryGetProperty("assetIndex", out var index))
+        if (metadata.AssetIndex(root, local: instance.LocalVersion is not null) is { } descriptor)
         {
-            var descriptor = new DownloadFile(index.String("url")!, SafePath.Under(root, $"assets/indexes/{metadata.AssetId}.json"),
-                index.Number("size"), index.String("sha1"));
             await EnsureAsync(descriptor, settings, download, token);
             var assets = await GameMetadata.ReadAsync(descriptor.Path, token);
             var objects = assets.GetProperty("objects").EnumerateObject().Select(x =>
@@ -191,7 +201,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
                 if (virtualAssets)
                     CopyAsset(asset.Path, SafePath.Under(root, $"assets/virtual/{metadata.AssetId}/{name}"));
                 if (mapResources)
-                    CopyAsset(asset.Path, SafePath.Under(instances.Folder(root, instance), $"resources/{name}"));
+                    CopyAsset(asset.Path, SafePath.Under(instances.GameFolder(settings, instance), $"resources/{name}"));
             }
         }
         else await ProcessFilesAsync(files, settings, progress, download, token);
@@ -227,21 +237,39 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
         File.Copy(source, target);
     }
 
-    public async Task<LaunchResult> LaunchAsync(InstanceConfig instance, LauncherSettings settings, LaunchIdentity identity,
-        IProgress<string>? log, IProgress<OperationProgress>? progress, Action? started, CancellationToken token)
+    public Task<LaunchResult> LaunchAsync(InstanceConfig instance, LauncherSettings settings, LaunchIdentity identity,
+        IProgress<string>? log, IProgress<OperationProgress>? progress, Action? started, CancellationToken token) =>
+        RunGameAsync(instance, settings, identity, log, progress, _ => started?.Invoke(), token);
+
+    public Task<LaunchResult> LaunchDetachedAsync(InstanceConfig instance, LauncherSettings settings, LaunchIdentity identity,
+        Action<string> started) => RunGameAsync(instance, settings, identity, null, null, started, CancellationToken.None);
+
+    private async Task<LaunchResult> RunGameAsync(InstanceConfig instance, LauncherSettings settings, LaunchIdentity identity,
+        IProgress<string>? log, IProgress<OperationProgress>? progress, Action<string> started, CancellationToken token)
     {
         if (!instance.Installed) throw new InvalidOperationException("Install this version before launching.");
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
         var root = settings.GameDirectory;
-        var vanilla = await GameMetadata.ReadAsync(VersionFile(root, instance.GameVersion, "json"), token);
-        var metadata = instance.Loader == LoaderKind.Vanilla ? new GameMetadata(vanilla)
-            : new(vanilla, await GameMetadata.ReadAsync(ProfileFile(root, instance), token));
+        using var sharedFolderLease = settings.VersionIsolation ? null : instances.Enter(root, InstanceService.SharedGameFolderLock);
+        GameMetadata metadata;
+        string jar;
+        if (instance.LocalVersion is { } source)
+        {
+            (metadata, jar) = LocalVersions.Read(root, source);
+        }
+        else
+        {
+            var vanilla = await GameMetadata.ReadAsync(ManagedVersionFile(root, instance.GameVersion, "json"), token);
+            metadata = instance.Loader == LoaderKind.Vanilla ? new GameMetadata(vanilla)
+                : new(vanilla, await GameMetadata.ReadAsync(ProfileFile(root, instance), token));
+            jar = ManagedVersionFile(root, instance.GameVersion, "jar");
+        }
         progress?.Report(new("Verify files"));
-        var runtime = await java.ResolveAsync(instance.JavaPath, metadata.Java, settings, false, progress, token);
-        var libraries = await CompleteAsync(instance, settings, metadata, progress, download: false, token);
-        var gameDir = instances.Folder(root, instance);
+        var libraries = await CompleteAsync(instance, settings, metadata, jar, progress, download: false, token);
+        var runtime = await java.ResolveAsync(instance.JavaPath, metadata.Java, settings, instance.LocalVersion is not null, progress, token);
+        var gameDir = instances.GameFolder(settings, instance);
         Directory.CreateDirectory(gameDir);
-        var natives = SafePath.Under(gameDir, "natives");
+        var natives = SafePath.Under(InstanceService.PrivateFolder(root, instance), "natives");
         Directory.CreateDirectory(natives);
         foreach (var library in libraries.Where(x => x.Extract))
         {
@@ -261,18 +289,22 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
             WorkingDirectory = gameDir, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
-        var jar = VersionFile(root, instance.GameVersion, "jar");
         var classpath = string.Join(Path.PathSeparator, libraries.Where(x => !x.Extract).Select(x => x.File.Path).Append(jar));
+        var jarVersion = instance.LocalVersion is null
+            ? metadata.Profile.String("jar") ?? instance.GameVersion
+            : Path.GetFileNameWithoutExtension(jar);
         var data = new Dictionary<string, string>
         {
             ["auth_player_name"] = identity.Profile.Name,
             ["auth_uuid"] = identity.Profile.PlayerId.ToString("N"),
             ["auth_access_token"] = identity.AccessToken, ["auth_session"] = identity.AccessToken,
-            ["auth_xuid"] = "", ["clientid"] = settings.MicrosoftClientId ?? "",
+            ["auth_xuid"] = "", ["clientid"] = AccountService.ClientIdForAccount(identity.Profile, settings.MicrosoftClientId) ?? "",
             ["user_type"] = identity.Profile.Kind == AccountKind.Microsoft ? "msa" : "legacy",
             ["user_properties"] = "{}", ["version_name"] = metadata.Profile.String("id") ?? instance.GameVersion,
             ["version_type"] = metadata.Type, ["game_directory"] = gameDir,
-            ["assets_root"] = Path.Combine(root, "assets"), ["assets_index_name"] = metadata.AssetId,
+            ["assets_root"] = Path.Combine(root, "assets"),
+            ["assets_index_name"] = metadata.AssetIndex(root, local: instance.LocalVersion is not null) is { } assetIndex
+                ? Path.GetFileNameWithoutExtension(assetIndex.Path) : metadata.AssetId,
             ["game_assets"] = Path.Combine(root, "assets", "virtual", metadata.AssetId),
             ["natives_directory"] = natives, ["launcher_name"] = "iFIC Launcher", ["launcher_version"] = "0.1.0beta",
             ["classpath"] = classpath, ["classpath_separator"] = Path.PathSeparator.ToString(),
@@ -285,7 +317,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
             {
                 // Forge-family bootstrap profiles use this JVM placeholder to identify the inherited client JAR.
                 var replacement = jvmArgument && item.Key == "version_name"
-                    ? metadata.Profile.String("jar") ?? instance.GameVersion : item.Value;
+                    ? jarVersion : item.Value;
                 value = value.Replace("\u0024{" + item.Key + "}", replacement, StringComparison.Ordinal);
             }
             return value;
@@ -302,22 +334,20 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
         }
         if (!jvm.Any(x => x.StartsWith("-Djava.library.path=", StringComparison.Ordinal)))
             info.ArgumentList.Add("-Djava.library.path=" + natives);
-        if (metadata.Vanilla.TryGetProperty("logging", out var logging) &&
-            logging.TryGetProperty("client", out var config) && config.TryGetProperty("file", out var file)
-            && config.String("argument") is { } logArg)
-            info.ArgumentList.Add(logArg.Replace("\u0024{path}", SafePath.Under(root, "assets/log_configs/" + file.String("id")), StringComparison.Ordinal));
+        if (GameMetadata.Field(metadata.LoggingConfig, "argument") is { } logArg && metadata.LoggingFile(root) is { } logFile)
+            info.ArgumentList.Add(logArg.Replace("\u0024{path}", logFile.Path, StringComparison.Ordinal));
         foreach (var arg in jvm.Select(value => Expand(value, jvmArgument: true)).Concat(instance.JvmArguments ?? []))
             info.ArgumentList.Add(arg);
         info.ArgumentList.Add(metadata.MainClass);
         foreach (var arg in metadata.Arguments("game").Select(value => Expand(value))) info.ArgumentList.Add(arg);
 
         Directory.CreateDirectory(paths.Logs);
-        var logPath = Path.Combine(paths.Logs, $"game-{instance.Id:N}-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.log");
+        var logPath = Path.Combine(paths.Logs, $"game-{instance.Id:N}-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.log");
         var launchedAt = DateTime.UtcNow;
         await using var writer = new StreamWriter(logPath, false, new UTF8Encoding(false)) { AutoFlush = true };
         var synchronized = TextWriter.Synchronized(writer);
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start Minecraft.");
-        started?.Invoke();
+        started(logPath);
         var output = CaptureAsync(process.StandardOutput);
         var errors = CaptureAsync(process.StandardError);
         try { await process.WaitForExitAsync(token); }
@@ -350,10 +380,14 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
         catch (InvalidOperationException) { }
     }
 
-    private static string VersionFile(string root, string version, string extension)
+    private static string ManagedVersionFile(string root, string version, string extension) =>
+        File.Exists(PrivateVersionFile(root, version, "json")) ? PrivateVersionFile(root, version, extension)
+            : LocalVersions.FilePath(root, version, extension);
+
+    private static string PrivateVersionFile(string root, string version, string extension)
     {
         var id = SafePath.Segment(version);
-        return SafePath.Under(root, $"versions/{id}/{id}.{extension}");
+        return SafePath.Under(root, $"ific-versions/{id}/{id}.{extension}");
     }
 
     private static string ProfileFile(string root, InstanceConfig instance) =>

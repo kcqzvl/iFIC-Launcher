@@ -1,6 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(IFICMicrosoftClientId)' == ''">
+    <IFICMicrosoftClientId>8217fbdf-7f30-4224-9d36-7d146cb3a9ab</IFICMicrosoftClientId>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MinecraftLaunch" Version="4.0.7" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IFICMicrosoftClientId)' != ''">
+    <AssemblyMetadata Include="MicrosoftClientId" Value="$(IFICMicrosoftClientId)" />
   </ItemGroup>
 </Project>

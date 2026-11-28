@@ -4,19 +4,69 @@ using System.Text.RegularExpressions;
 
 namespace iFIC.Launcher.Core;
 
-internal sealed record GameMetadata(JsonElement Vanilla, JsonElement Profile)
+internal sealed record GameMetadata(JsonElement Vanilla, JsonElement Profile, JsonElement[]? ParentProfiles = null)
 {
     internal static string Platform => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux";
     internal static string ArchitectureName => RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
-    internal string Type => Profile.String("type") ?? Vanilla.String("type") ?? "release";
-    internal string MainClass => Profile.String("mainClass") ?? Vanilla.String("mainClass")
+    internal string Type => Value("type") ?? "release";
+    internal string MainClass => Value("mainClass")
         ?? throw new InvalidDataException("Minecraft main class is missing.");
-    internal string AssetId => Vanilla.TryGetProperty("assetIndex", out var index) ? index.String("id")! : "legacy";
+    internal string AssetId => Field(Descriptor("assetIndex"), "id") ?? Value("assets") ?? "legacy";
+    private IEnumerable<JsonElement> Profiles =>
+        new[] { Vanilla }.Concat(ParentProfiles ?? []).Append(Profile).Distinct();
+
+    private string? Value(string name) => Profiles.Reverse().Select(profile => Field(profile, name)).FirstOrDefault(value => value is not null);
+
+    private JsonElement Descriptor(string name) => Profiles.Reverse()
+        .Select(profile => ObjectProperty(profile, name)).FirstOrDefault(value => value.ValueKind == JsonValueKind.Object);
+
+    internal DownloadFile Client(string path)
+    {
+        var client = Profiles.Reverse().Select(profile => ObjectProperty(ObjectProperty(profile, "downloads"), "client"))
+            .FirstOrDefault(value => value.ValueKind == JsonValueKind.Object);
+        return Download(client, path);
+    }
+
+    internal DownloadFile? AssetIndex(string root, bool local = false)
+    {
+        var index = Descriptor("assetIndex");
+        if (index.ValueKind != JsonValueKind.Object) return null;
+        var id = SafePath.Segment(AssetId);
+        var file = Download(index, SafePath.Under(root, $"assets/indexes/{id}.json"));
+        if (local && file.Sha1 is { Length: 40 } hash && hash.All(Uri.IsHexDigit) && !MatchesHash(file.Path, hash))
+            return file with { Path = SafePath.Under(root, $"assets/indexes/{id}-{hash}.json") };
+        return file;
+    }
+
+    private static bool MatchesHash(string path, string sha1)
+    {
+        if (!File.Exists(path)) return false;
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(stream))
+            .Equals(sha1, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal JsonElement LoggingConfig => Profiles.Reverse().Select(profile => ObjectProperty(ObjectProperty(profile, "logging"), "client"))
+        .FirstOrDefault(value => value.ValueKind == JsonValueKind.Object);
+
+    internal DownloadFile? LoggingFile(string root)
+    {
+        var file = ObjectProperty(LoggingConfig, "file");
+        return Field(file, "id") is { } id ? Download(file, SafePath.Under(root, "assets/log_configs/" + SafePath.Segment(id))) : null;
+    }
+
+    private static DownloadFile Download(JsonElement data, string path) =>
+        data.ValueKind == JsonValueKind.Object ? new(data.String("url") ?? "", path, data.Number("size"), data.String("sha1")) : new("", path);
+
+    private static JsonElement ObjectProperty(JsonElement data, string name) =>
+        data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Object ? value : default;
     internal JavaRequirement Java
     {
         get
         {
-            if (!Vanilla.TryGetProperty("javaVersion", out var java))
+            var java = Descriptor("javaVersion");
+            if (java.ValueKind != JsonValueKind.Object)
                 return new(8, "jre-legacy");
             return new((int)java.Number("majorVersion"), java.String("component") ?? "jre-legacy");
         }
@@ -32,7 +82,7 @@ internal sealed record GameMetadata(JsonElement Vanilla, JsonElement Profile)
     internal IEnumerable<LibraryDownload> Libraries(string root)
     {
         var entries = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var source in Profile.ValueKind == JsonValueKind.Undefined ? new[] { Vanilla } : [Vanilla, Profile])
+        foreach (var source in Profiles)
         {
             if (!source.TryGetProperty("libraries", out var libraries)) continue;
             foreach (var item in libraries.EnumerateArray())
@@ -76,13 +126,13 @@ internal sealed record GameMetadata(JsonElement Vanilla, JsonElement Profile)
 
     internal IEnumerable<string> Arguments(string type)
     {
-        if (type == "game" && (Profile.String("minecraftArguments") ?? Vanilla.String("minecraftArguments")) is { } legacy)
+        if (type == "game" && Value("minecraftArguments") is { } legacy)
         {
             foreach (var match in Regex.Matches(legacy, @"[^\s""]+|""([^""]*)""").Cast<Match>())
                 yield return match.Groups[1].Success ? match.Groups[1].Value : match.Value;
             yield break;
         }
-        foreach (var doc in Profile.ValueKind == JsonValueKind.Undefined ? new[] { Vanilla } : [Vanilla, Profile])
+        foreach (var doc in Profiles)
         {
             if (!doc.TryGetProperty("arguments", out var args) || !args.TryGetProperty(type, out var values)) continue;
             foreach (var value in values.EnumerateArray())

@@ -7,6 +7,8 @@ on:
 
 jobs:
   desktop:
+    env:
+      IFICMicrosoftClientId: ${{ vars.IFIC_MICROSOFT_CLIENT_ID }}
     strategy:
       fail-fast: false
       matrix:
@@ -17,8 +19,6 @@ jobs:
             rid: osx-x64
           - os: macos-15
             rid: osx-arm64
-          - os: ubuntu-22.04
-            rid: linux-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,20 +28,14 @@ jobs:
       - run: dotnet test -c Release
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          choco install innosetup -y --no-progress
-          ./packaging/package.ps1
+        run: ./packaging/package.ps1
       - if: runner.os == 'macOS'
-        run: |
-          brew install librsvg
-          bash packaging/package.sh "${{ matrix.rid }}"
-      - if: runner.os == 'Linux'
-        run: |
-          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
-          chmod +x "$RUNNER_TEMP/appimagetool"
-          APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool" bash packaging/package.sh linux-x64
+        run: bash packaging/package.sh "${{ matrix.rid }}"
       - uses: actions/upload-artifact@v4
         with:
           name: iFIC-Launcher-${{ matrix.rid }}
-          path: artifacts/*.*
+          path: |
+            artifacts/ific launcher - *.exe
+            artifacts/iFIC-Launcher-${{ matrix.rid }}.dmg
+            artifacts/SHA256SUMS-${{ matrix.rid }}.txt
           if-no-files-found: error

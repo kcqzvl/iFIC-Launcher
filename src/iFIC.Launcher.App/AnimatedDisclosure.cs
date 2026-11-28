@@ -29,7 +29,7 @@ internal sealed class DisclosureBody : Decorator
         if (expanded) IsVisible = true;
         IsHitTestVisible = expanded;
         if (Child is { } child) child.IsEnabled = expanded;
-        transition.Duration = TimeSpan.FromMilliseconds(expanded ? 220 : 175);
+        transition.Duration = TimeSpan.FromMilliseconds(expanded ? 205 : 165);
         Transitions = animate ? Transitions ?? new Transitions { transition } : null;
         SetValue(RevealProperty, expanded ? 1d : 0d);
         if (!animate && !expanded) IsVisible = false;
@@ -40,7 +40,7 @@ internal sealed class DisclosureBody : Decorator
         base.OnPropertyChanged(change);
         if (change.Property != RevealProperty) return;
         var amount = GetValue(RevealProperty);
-        Opacity = Math.Min(1, amount * 1.35);
+        Opacity = amount * (2 - amount);
         if (amount <= 0 && !IsHitTestVisible) IsVisible = false;
     }
 
@@ -64,7 +64,7 @@ internal sealed partial class LauncherWindow
         Control? details = null)
     {
         var body = new DisclosureBody(content, expanded);
-        var arrow = Icon("chevron-left", 12, Blue);
+        var arrow = Icon("chevron-left", 12);
         var rotation = new RotateTransform(expanded ? -90 : 0)
         {
             Transitions = new Transitions { new DoubleTransition
@@ -74,20 +74,21 @@ internal sealed partial class LauncherWindow
             } }
         };
         arrow.RenderTransform = rotation;
-        var highlight = new AcrylicSurface(palette, null)
+        var highlight = new Border
         {
             IsHitTestVisible = false,
+            Background = palette.ButtonHover,
+            CornerRadius = new(8),
             Opacity = expanded ? .46 : 0,
             Transitions = new Transitions { new DoubleTransition
             {
                 Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(135), Easing = new CubicEaseOut()
             } }
         };
-        highlight.SetFrame(new(8), new(1));
         var label = new Border
         {
             Padding = new Thickness(10, 6),
-            Child = Bar(Stack(3, Label(title, Pale, 15, FontWeight.SemiBold), details ?? new Border { IsVisible = false }), arrow)
+            Child = Bar(Stack(3, Label(title, 15, FontWeight.SemiBold), details ?? new Border { IsVisible = false }), arrow)
         };
         var header = new ToggleButton
         {
@@ -102,25 +103,34 @@ internal sealed partial class LauncherWindow
             Content = new Grid { Children = { highlight, label } }
         };
         Avalonia.Automation.AutomationProperties.SetName(header, title);
+        var suppressHover = false;
         header.IsCheckedChanged += (_, _) =>
         {
             var open = header.IsChecked == true;
+            suppressHover = !open && header.IsPointerOver;
+            RefreshHighlight();
             body.SetExpanded(open);
             rotation.Angle = open ? -90 : 0;
             changed?.Invoke(open);
         };
         header.PropertyChanged += (_, args) =>
         {
-            if (args.Property == ToggleButton.IsCheckedProperty || args.Property == ToggleButton.IsPressedProperty ||
-                args.Property == IsPointerOverProperty || args.Property == IsFocusedProperty)
+            if (args.Property == IsPointerOverProperty)
             {
-                var highlighted = header.IsPointerOver || header.IsFocused;
-                highlight.Opacity = header.IsPressed ? .82 : header.IsChecked == true
-                    ? (highlighted ? .64 : .46) : (highlighted ? .30 : 0);
+                if (!header.IsPointerOver) suppressHover = false;
+                RefreshHighlight();
             }
+            else if (args.Property == ToggleButton.IsPressedProperty) RefreshHighlight();
         };
         // The spacing is clipped with the contents so a closed section has no empty row.
         return Stack(0, header, body);
+
+        void RefreshHighlight()
+        {
+            var hovered = header.IsPointerOver && !suppressHover;
+            highlight.Opacity = header.IsPressed ? .82 : header.IsChecked == true
+                ? (hovered ? .64 : .46) : (hovered ? .30 : 0);
+        }
     }
 
     private void StyleDownloadRow(Button row)

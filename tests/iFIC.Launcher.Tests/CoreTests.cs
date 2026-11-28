@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Web;
 using iFIC.Launcher.Core;
 using Xunit;
 
@@ -47,6 +48,70 @@ public sealed class CoreTests : IDisposable
         Assert.True(Directory.Exists(assets));
     }
 
+    [Fact]
+    public async Task DiscoversInheritedAndFlattenedVersionsInTheSelectedDirectory()
+    {
+        void WriteVersion(string directory, string id, string profile, bool jar = false)
+        {
+            var path = Directory.CreateDirectory(Path.Combine(directory, "versions", id)).FullName;
+            File.WriteAllText(Path.Combine(path, id + ".json"), profile);
+            if (jar) File.WriteAllBytes(Path.Combine(path, id + ".jar"), [1]);
+        }
+
+        WriteVersion(root, "1.21.1", """{"id":"1.21.1","mainClass":"example.Main"}""", jar: true);
+        WriteVersion(root, "Fabric test", """
+            {"id":"Fabric test","inheritsFrom":"1.21.1","mainClass":"example.Fabric",
+             "libraries":[{"name":"net.fabricmc:fabric-loader:0.18.4"}]}
+            """);
+        var library = Path.Combine(root, "libraries", "net", "fabricmc", "fabric-loader", "0.18.4");
+        Directory.CreateDirectory(library);
+        File.WriteAllBytes(Path.Combine(library, "fabric-loader-0.18.4.jar"), [1]);
+        WriteVersion(root, "Example modpack", """
+            {"id":"Example modpack","clientVersion":"1.21.1","mainClass":"example.NeoForge",
+             "arguments":{"game":["--fml.neoForgeVersion","21.1.224"]}}
+            """, jar: true);
+        WriteVersion(root, "Incomplete", """{"id":"Incomplete","inheritsFrom":"missing"}""");
+        WriteVersion(root, "Invalid", "{");
+        var other = Path.Combine(root, "other");
+        WriteVersion(other, "1.21.1", """{"id":"1.21.1","mainClass":"example.Main"}""", jar: true);
+
+        var entries = LocalVersions.Scan(root);
+        Assert.Equal(4, entries.Length);
+        var fabric = Assert.Single(entries, x => x.Loader == LoaderKind.Fabric);
+        Assert.Equal("1.21.1", fabric.GameVersion);
+        Assert.True(fabric.Installed);
+        Assert.Equal("21.1.224", Assert.Single(entries, x => x.Loader == LoaderKind.NeoForge).LoaderVersion);
+        Assert.False(Assert.Single(entries, x => x.Name == "Incomplete").Installed);
+        Assert.Equal(fabric.Id, Assert.Single(LocalVersions.Scan(root + Path.DirectorySeparatorChar), x => x.Name == fabric.Name).Id);
+        Assert.NotEqual(Assert.Single(entries, x => x.Name == "1.21.1").Id, Assert.Single(LocalVersions.Scan(other)).Id);
+
+        var service = new InstanceService();
+        var settings = new LauncherSettings(root);
+        var original = service.GameFolder(settings, fabric);
+        Assert.Equal(Path.Combine(root, "versions", "Fabric test"), original);
+        Assert.Equal(root, service.GameFolder(settings with { VersionIsolation = false }, fabric));
+        Assert.Throws<InvalidOperationException>(() => service.Delete(root, fabric));
+        var duplicate = await service.DuplicateAsync(root, fabric, "Copy", TestContextToken);
+        Assert.NotEqual(original, service.GameFolder(settings, duplicate));
+        Assert.True(duplicate.Installed);
+    }
+
+    [Fact]
+    public void VersionIsolationDefaultsOnForOldSettingsAndPersistsWhenDisabled()
+    {
+        var paths = new LauncherPaths(root);
+        Directory.CreateDirectory(root);
+        File.WriteAllText(paths.Config, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, settings = new { gameDirectory = root }, instances = Array.Empty<object>(), accounts = Array.Empty<object>()
+        }));
+        var store = new StateStore(paths);
+        var loaded = store.Load();
+        Assert.True(loaded.Settings.VersionIsolation);
+        store.Save(loaded with { Settings = loaded.Settings with { VersionIsolation = false } });
+        Assert.False(store.Load().Settings.VersionIsolation);
+    }
+
     [Theory]
     [InlineData("mods/../example.jar")]
     [InlineData("../other")]
@@ -75,6 +140,74 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(Guid.Parse("5627dd98-e6be-3c21-b8a8-e92344183641"), steve.PlayerId);
         Assert.Equal(steve, accounts.Offline(" Steve "));
         Assert.Equal("token=[redacted]", GameService.Redact("token=whole-credential", "whole-credential"));
+    }
+
+    [Fact]
+    public void AccountServiceInitializesMinecraftLaunchHttpClient()
+    {
+        using var http = new HttpClient();
+        _ = new AccountService(http, new(new(root)));
+        Assert.NotNull(MinecraftLaunch.Utilities.HttpUtil.FlurlClient);
+    }
+
+    [Fact]
+    public void MicrosoftSignInUsesCustomIdOnlyWhenSelectedAndKeepsExistingAccountRegistration()
+    {
+        var custom = Guid.NewGuid().ToString("D");
+        var previous = Guid.NewGuid().ToString("D");
+        var settings = new LauncherSettings(root, MicrosoftClientId: custom);
+        var projectClient = AccountService.ClientIdForSignIn(settings with { MicrosoftClientId = null });
+        Assert.Equal(projectClient, AccountService.ClientIdForSignIn(settings));
+        Assert.Equal(projectClient, AccountService.ClientIdForSignIn(settings with { MicrosoftSignIn = MicrosoftSignInMethod.DeviceCode }));
+        Assert.Equal(custom, AccountService.ClientIdForSignIn(settings with { MicrosoftSignIn = MicrosoftSignInMethod.ClientId }));
+        Assert.Null(AccountService.ClientIdForSignIn(settings with { MicrosoftSignIn = MicrosoftSignInMethod.ClientId, MicrosoftClientId = null }));
+
+        var id = Guid.NewGuid();
+        var profile = new AccountProfile(id, AccountKind.Microsoft, "Player", id, previous);
+        Assert.Equal(previous, AccountService.ClientIdForAccount(profile, custom));
+        Assert.Equal(custom, AccountService.ClientIdForAccount(profile with { MicrosoftClientId = null }, custom));
+    }
+
+    [Fact]
+    public async Task MicrosoftBrowserSignInRejectsWrongStateAndExchangesCodeWithPkce()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var browser = new HttpClient(new HttpClientHandler { UseProxy = false });
+        var opened = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exchange = new TaskCompletionSource<(Uri? Uri, string Form)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new Handler(request =>
+        {
+            exchange.SetResult((request.RequestUri, request.Content!.ReadAsStringAsync().GetAwaiter().GetResult()));
+            return new(HttpStatusCode.BadRequest);
+        }));
+        var accounts = new AccountService(http, new(new(root)));
+        var clientId = AccountService.ClientIdForSignIn(new(root)) ?? Guid.NewGuid().ToString("D");
+        var signIn = accounts.SignInWithBrowserAsync(clientId, uri => opened.SetResult(uri), timeout.Token);
+        var authorize = await opened.Task.WaitAsync(timeout.Token);
+        var parameters = HttpUtility.ParseQueryString(authorize.Query);
+        var redirect = parameters["redirect_uri"];
+        Assert.Equal("login.microsoftonline.com", authorize.Host);
+        Assert.Equal(clientId, parameters["client_id"]);
+        Assert.Equal("S256", parameters["code_challenge_method"]);
+        Assert.Equal("localhost", new Uri(redirect!).Host);
+
+        using var invalid = await browser.GetAsync(redirect + "?state=invalid&code=wrong", timeout.Token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.False(exchange.Task.IsCompleted);
+
+        using var valid = await browser.GetAsync(redirect + "?state=" + parameters["state"] + "&code=expected", timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => signIn);
+        var request = await exchange.Task.WaitAsync(timeout.Token);
+        var form = HttpUtility.ParseQueryString(request.Form);
+        Assert.Equal("/consumers/oauth2/v2.0/token", request.Uri?.AbsolutePath);
+        Assert.Equal(clientId, form["client_id"]);
+        Assert.Equal("authorization_code", form["grant_type"]);
+        Assert.Equal("expected", form["code"]);
+        Assert.Equal(redirect, form["redirect_uri"]);
+        var challenge = Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"]!)))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.Equal(parameters["code_challenge"], challenge);
     }
 
     [Fact]

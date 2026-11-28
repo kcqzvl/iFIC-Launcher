@@ -10,6 +10,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     private readonly StateStore store;
     private readonly GameService game;
     private CancellationTokenSource? operation;
+    private InstanceConfig[] localVersions = [];
 
     internal LauncherViewModel(LauncherPaths paths)
     {
@@ -34,6 +35,8 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             StartupError = ex;
             State = new(1, new(paths.DefaultGameDirectory), [], []);
         }
+        State = AssignLegacyDirectories(State);
+        RefreshVersions();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -45,20 +48,53 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     internal LauncherState State { get; private set; }
     internal Exception? StartupError { get; }
     internal bool Busy => operation is not null;
-    internal bool GameRunning { get; private set; }
     internal OperationProgress? Progress { get; private set; }
     internal string? Message { get; private set; }
-    internal bool MessageIsError { get; private set; }
     internal LaunchResult? LastLaunch { get; private set; }
-    internal List<string> RecentLogs { get; } = [];
-    internal event Action<string>? LogReceived;
+    internal string? LastGameLog { get; private set; }
 
-    internal InstanceConfig? CurrentInstance => State.Instances.FirstOrDefault(x => x.Id == State.Settings.SelectedInstance)
-        ?? State.Instances.FirstOrDefault();
+    internal IEnumerable<InstanceConfig> Versions
+    {
+        get
+        {
+            var root = State.Settings.GameDirectory;
+            var configured = State.Instances.Where(version =>
+                (version.LocalVersion?.GameDirectory ?? version.ManagedGameDirectory) is { } directory &&
+                LocalVersions.SameDirectory(directory, root)).ToDictionary(version => version.Id);
+            foreach (var local in localVersions)
+            {
+                if (configured.TryGetValue(local.Id, out var saved))
+                    yield return saved with { GameVersion = local.GameVersion, Loader = local.Loader,
+                        LoaderVersion = local.LoaderVersion, Installed = local.Installed, LocalVersion = local.LocalVersion };
+                else if (State.Settings.SelectedInstance == local.Id || local.Loader != LoaderKind.Vanilla ||
+                    !configured.Values.Any(version => version.LocalVersion is null && version.Installed &&
+                        version.Loader == LoaderKind.Vanilla && version.GameVersion == local.LocalVersion?.DirectoryName) ||
+                    Instances.HasPlayerData(root, local))
+                    yield return local;
+            }
+            foreach (var version in configured.Values)
+            {
+                if (version.LocalVersion is null) yield return version;
+                else if (!version.LocalVersion.UseSourceFolder &&
+                    localVersions.FirstOrDefault(local => local.LocalVersion?.DirectoryName == version.LocalVersion.DirectoryName) is { } source)
+                    yield return version with { GameVersion = source.GameVersion, Loader = source.Loader,
+                        LoaderVersion = source.LoaderVersion, Installed = source.Installed };
+            }
+        }
+    }
+    internal InstanceConfig? CurrentInstance
+    {
+        get
+        {
+            var versions = Versions.ToArray();
+            return versions.FirstOrDefault(x => x.Id == State.Settings.SelectedInstance)
+                ?? versions.FirstOrDefault(x => x.Installed) ?? versions.FirstOrDefault();
+        }
+    }
     internal AccountProfile? CurrentAccount => State.Accounts.FirstOrDefault(x => x.Id == State.Settings.SelectedAccount)
         ?? State.Accounts.FirstOrDefault();
-    internal bool Chinese => State.Settings.Language != "en";
-    internal string T(string zh, string en) => Chinese ? zh : en;
+    internal InterfaceLanguage Language => InterfaceLanguage.FromCode(State.Settings.Language);
+    internal string T(string zh, string en) => Language.Translate(zh, en);
 
     internal async Task RunAsync(Func<IProgress<OperationProgress>, CancellationToken, Task> action, string initialStage = "Working")
     {
@@ -86,20 +122,25 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         {
             operation = null;
             Progress = null;
-            GameRunning = false;
             Notify(nameof(Busy));
         }
     }
 
     internal void Cancel() => operation?.Cancel();
-    internal void Report(Exception ex) => Post(ex is HttpRequestException
-        ? T("网络请求失败。请检查网络并重试。", "The network request failed. Check your connection and retry.") + " " + ex.Message
-        : ex.Message, error: true);
+    internal void Report(Exception error) => Post(DescribeError(error));
 
-    internal void Post(string text, bool error = false)
+    internal string DescribeError(Exception error) => error switch
+    {
+        InstanceInUseException => T("此版本或共用游戏目录正在使用中。", "This version or the shared game directory is in use."),
+        HttpRequestException => T("网络请求失败。请检查网络并重试。", "The network request failed. Check your connection and retry.") + " " + error.Message,
+        UnauthorizedAccessException => T("无法访问所需的文件或目录。", "Cannot access the required file or folder.") + " " + error.Message,
+        IOException => T("无法完成文件操作。", "Could not complete the file operation.") + " " + error.Message,
+        _ => error.Message
+    };
+
+    internal void Post(string text)
     {
         Message = text;
-        MessageIsError = error;
         Notify(nameof(Message));
     }
 
@@ -107,63 +148,126 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     {
         await RunAsync(async (progress, token) =>
         {
-            if (instance.Installed)
-            {
-                instance = instance with { Installed = false };
-                UpdateInstance(instance);
-            }
             var settings = State.Settings;
-            await Task.Run(() => game.InstallAsync(instance, settings, progress, token), token);
+            try
+            {
+                ResourceInstallItem[] plan = [];
+                if (instance.LoaderApiVersion is { } id && LoaderApi(instance.Loader) is { } api)
+                {
+                    progress.Report(new(T($"正在准备 {api.Title}…", $"Preparing {api.Title}…")));
+                    var versions = await Resources.VersionsAsync(instance, ResourceKind.Mod, api.Slug, token);
+                    var version = versions.FirstOrDefault(candidate => candidate.Id == id)
+                        ?? throw new InvalidDataException(T($"找不到已选的 {api.Title} 版本。", $"The selected {api.Title} version is unavailable."));
+                    var project = new ResourceProject(version.ProjectId, api.Title, "", api.Slug);
+                    plan = await Resources.PlanAsync(instance, ResourceKind.Mod, project, version, token);
+                }
+                await Task.Run(() => game.InstallAsync(instance, settings, progress, token), token);
+                if (plan.Length != 0)
+                    await Resources.InstallAsync(settings, instance, plan.Where(item => !item.Optional), progress, token);
+            }
+            catch (InstanceInUseException) { throw; }
+            catch
+            {
+                if (instance.LocalVersion is not null) RefreshVersions();
+                if (instance.Installed) UpdateInstance(instance with { Installed = false });
+                throw;
+            }
+            RefreshVersions();
             UpdateInstance(instance with { Installed = true });
             Post(T("安装完毕", "Installation complete"));
         });
     }
 
+    internal static (string Title, string Slug)? LoaderApi(LoaderKind loader) => loader switch
+    {
+        LoaderKind.Fabric => ("Fabric API", "fabric-api"),
+        LoaderKind.Quilt => ("Quilted Fabric API", "qsl"),
+        _ => null
+    };
+
     internal async Task LaunchAsync(InstanceConfig instance, AccountProfile account)
     {
         await RunAsync(async (progress, token) =>
         {
-            RecentLogs.Clear();
-            LastLaunch = null;
-            var identity = await Accounts.IdentityAsync(account, State.Settings.MicrosoftClientId, token);
             var settings = State.Settings;
-            var logs = new Progress<string>(line =>
+            var identity = await Accounts.IdentityAsync(account, settings.MicrosoftClientId, token);
+            RunningGame session;
+            try { session = await GameProcess.StartAsync(Paths, instance, settings, identity, token); }
+            catch (InstanceInUseException)
             {
-                if (RecentLogs.Count >= 500) RecentLogs.RemoveAt(0);
-                RecentLogs.Add(line);
-                LogReceived?.Invoke(line);
-            });
-            IProgress<bool> started = new Progress<bool>(_ =>
-            {
-                if (operation?.Token != token || token.IsCancellationRequested) return;
-                GameRunning = true;
-                Notify(nameof(GameRunning));
-            });
-            LastLaunch = await Task.Run(() => game.LaunchAsync(instance, settings, identity,
-                logs, progress, () => started.Report(true), token), token);
+                Post(T("此版本正在使用中。请选择另一个版本或复制版本后启动。",
+                    "This version is in use. Select another version or duplicate it before launching."));
+                return;
+            }
+            LastGameLog = session.LogPath;
+            LastLaunch = null;
+            _ = ObserveGameAsync(instance, session);
             UpdateInstance(instance with { LastPlayed = DateTimeOffset.UtcNow });
-            Post(T($"游戏已退出，退出码 {LastLaunch.ExitCode}", $"Game exited with code {LastLaunch.ExitCode}"),
-                LastLaunch.ExitCode != 0);
+            Post(T($"已启动「{instance.Name}」", $"Started {instance.Name}"));
         }, "Launch");
+    }
+
+    private async Task ObserveGameAsync(InstanceConfig instance, RunningGame session)
+    {
+        try
+        {
+            var result = await session.Completion;
+            if (LastGameLog == result.LogPath) LastLaunch = result;
+            if (!Busy)
+                Post(T($"「{instance.Name}」已退出，退出码 {result.ExitCode}",
+                    $"{instance.Name} exited with code {result.ExitCode}"));
+        }
+        catch (Exception error)
+        {
+            if (!Busy) Report(error);
+        }
     }
 
     internal void SelectInstance(Guid id) => Save(State with { Settings = State.Settings with { SelectedInstance = id } });
     internal void SelectAccount(Guid id) => Save(State with { Settings = State.Settings with { SelectedAccount = id } });
-    internal void SaveSettings(LauncherSettings settings) => Save(State with { Settings = settings });
-    internal void SwitchGameDirectory(string path) => Save(State with
+    internal void SetStatusPopupDraggable(bool value) =>
+        Save(State with { Settings = State.Settings with { StatusPopupDraggable = value } });
+    internal void SetLanguage(InterfaceLanguage language) =>
+        Save(State with { Settings = State.Settings with { Language = language.Code } });
+    internal void RefreshVersions() => localVersions = LocalVersions.Scan(State.Settings.GameDirectory);
+
+    internal void SaveSettings(LauncherSettings settings)
     {
-        Settings = State.Settings with { GameDirectory = path },
-        Instances = State.Instances.Select(x => x with { Installed = false }).ToArray()
-    });
+        var previousDirectory = State.Settings.GameDirectory;
+        if (LocalVersions.SameDirectory(settings.GameDirectory, previousDirectory))
+        {
+            Save(State with { Settings = settings }, refreshVersions: true);
+            return;
+        }
+        var selections = (State.DirectorySelections ?? [])
+            .Where(selection => !LocalVersions.SameDirectory(selection.GameDirectory, previousDirectory)).ToList();
+        if (CurrentInstance is { } current)
+            selections.Add(new(previousDirectory, current.Id));
+        var selected = selections.FirstOrDefault(selection =>
+            LocalVersions.SameDirectory(selection.GameDirectory, settings.GameDirectory))?.InstanceId;
+        Save(AssignLegacyDirectories(State with
+        {
+            Settings = settings with { SelectedInstance = selected },
+            DirectorySelections = selections.ToArray()
+        }), refreshVersions: true);
+    }
     internal void AddInstance(InstanceConfig instance) => Save(State with
     {
-        Instances = State.Instances.Append(instance).ToArray(),
+        Instances = State.Instances.Append(instance.LocalVersion is null
+            ? instance with { ManagedGameDirectory = State.Settings.GameDirectory } : instance).ToArray(),
         Settings = State.Settings with { SelectedInstance = instance.Id }
     });
-    internal void UpdateInstance(InstanceConfig instance) => Save(State with
+    internal void UpdateInstance(InstanceConfig instance)
     {
-        Instances = State.Instances.Select(x => x.Id == instance.Id ? instance : x).ToArray()
-    });
+        var existing = State.Instances.FirstOrDefault(version => version.Id == instance.Id);
+        if (instance.LocalVersion is null && instance.ManagedGameDirectory is null)
+            instance = instance with { ManagedGameDirectory = existing?.ManagedGameDirectory ?? State.Settings.GameDirectory };
+        Save(State with
+        {
+            Instances = existing is null ? State.Instances.Append(instance).ToArray()
+                : State.Instances.Select(version => version.Id == instance.Id ? instance : version).ToArray()
+        });
+    }
     internal void RemoveInstance(InstanceConfig instance)
     {
         Instances.Delete(State.Settings.GameDirectory, instance);
@@ -179,12 +283,25 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         Accounts = State.Accounts.Where(x => x.Id != account.Id).ToArray()
     });
 
-    private void Save(LauncherState state)
+    private LauncherState AssignLegacyDirectories(LauncherState state)
+    {
+        var root = state.Settings.GameDirectory;
+        return state with
+        {
+            Instances = state.Instances.Select(version =>
+                version.LocalVersion is null && version.ManagedGameDirectory is null && Instances.HasPrivateFolder(root, version)
+                    ? version with { ManagedGameDirectory = root }
+                    : version).ToArray()
+        };
+    }
+
+    private void Save(LauncherState state, bool refreshVersions = false)
     {
         if (StartupError is not null)
             throw new InvalidOperationException(T("无法读取配置。请检查配置与备份。", "Could not load the configuration. Inspect the configuration and its backup."));
         store.Save(state);
         State = state;
+        if (refreshVersions) RefreshVersions();
         Notify(nameof(State));
     }
 

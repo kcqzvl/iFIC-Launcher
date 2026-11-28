@@ -21,7 +21,7 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
     private const string Disabled = ".disabled";
 
     public string Folder(LauncherSettings settings, InstanceConfig instance, ResourceKind kind) =>
-        SafePath.Under(instances.Folder(settings.GameDirectory, instance), kind switch
+        SafePath.Under(instances.GameFolder(settings, instance), kind switch
         {
             ResourceKind.Mod => "mods", ResourceKind.ResourcePack => "resourcepacks", _ => "shaderpacks"
         });
@@ -41,7 +41,8 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
     public async Task ImportAsync(LauncherSettings settings, InstanceConfig instance, ResourceKind kind,
         string source, CancellationToken token)
     {
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
+        using var sharedFolder = EnterSharedFolder(settings);
         var name = Path.GetFileName(source);
         if (!Accepted(name, kind)) throw new InvalidDataException("The chosen file type does not match this resource category.");
         var folder = Folder(settings, instance, kind);
@@ -63,25 +64,26 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
 
     public void Toggle(LauncherSettings settings, InstanceConfig instance, ResourceKind kind, LocalResource resource)
     {
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
+        using var sharedFolder = EnterSharedFolder(settings);
         var folder = Folder(settings, instance, kind);
         var source = SafePath.Under(folder, SafePath.Segment(resource.Name));
         var target = resource.Enabled ? source + Disabled : source[..^Disabled.Length];
         if (Directory.Exists(source))
         {
-            var disabledFolder = SafePath.Under(instances.Folder(settings.GameDirectory, instance), ".ific-disabled/" + ProjectType(kind));
+            var disabledFolder = SafePath.Under(instances.GameFolder(settings, instance), ".ific-disabled/" + ProjectType(kind));
             Directory.CreateDirectory(disabledFolder);
             Directory.Move(source, SafePath.Under(disabledFolder, resource.Name));
         }
         else if (!resource.Enabled && Directory.Exists(resource.Path))
-            Directory.Move(SafePath.Under(instances.Folder(settings.GameDirectory, instance),
+            Directory.Move(SafePath.Under(instances.GameFolder(settings, instance),
                 ".ific-disabled/" + ProjectType(kind) + "/" + SafePath.Segment(resource.Name[..^Disabled.Length])), target);
         else File.Move(source, target);
     }
 
     public LocalResource[] LocalWithDisabled(LauncherSettings settings, InstanceConfig instance, ResourceKind kind)
     {
-        var folder = SafePath.Under(instances.Folder(settings.GameDirectory, instance), ".ific-disabled/" + ProjectType(kind));
+        var folder = SafePath.Under(instances.GameFolder(settings, instance), ".ific-disabled/" + ProjectType(kind));
         if (!Directory.Exists(folder)) return Local(settings, instance, kind);
         return Local(settings, instance, kind).Concat(new DirectoryInfo(folder).EnumerateDirectories()
             .Where(x => (x.Attributes & FileAttributes.ReparsePoint) == 0)
@@ -90,10 +92,11 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
 
     public void Delete(LauncherSettings settings, InstanceConfig instance, ResourceKind kind, LocalResource resource)
     {
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
+        using var sharedFolder = EnterSharedFolder(settings);
         var path = SafePath.Under(Folder(settings, instance, kind), SafePath.Segment(resource.Name));
         if (!resource.Enabled && Directory.Exists(resource.Path))
-            path = SafePath.Under(instances.Folder(settings.GameDirectory, instance),
+            path = SafePath.Under(instances.GameFolder(settings, instance),
                 ".ific-disabled/" + ProjectType(kind) + "/" + SafePath.Segment(resource.Name[..^Disabled.Length]));
         if (Directory.Exists(path)) Directory.Delete(path, true);
         else File.Delete(path);
@@ -197,7 +200,8 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
     public async Task InstallAsync(LauncherSettings settings, InstanceConfig instance, IEnumerable<ResourceInstallItem> items,
         IProgress<OperationProgress>? progress, CancellationToken token, LocalResource? replace = null)
     {
-        using var lease = instances.Enter(instance.Id);
+        using var lease = instances.Enter(settings.GameDirectory, instance.Id);
+        using var sharedFolder = EnterSharedFolder(settings);
         var plan = items.ToArray();
         var files = plan.Select(item =>
         {
@@ -240,6 +244,9 @@ public sealed class ResourceService(Downloads downloads, InstanceService instanc
         if (!string.Equals(oldPath, files[0].Path, OperatingSystem.IsLinux() ? StringComparison.Ordinal :
                 StringComparison.OrdinalIgnoreCase)) File.Delete(oldPath);
     }
+
+    private IDisposable? EnterSharedFolder(LauncherSettings settings) =>
+        settings.VersionIsolation ? null : instances.Enter(settings.GameDirectory, InstanceService.SharedGameFolderLock);
 
     public static bool Compatible(InstanceConfig instance, ResourceKind kind, ResourceVersion version) =>
         version.GameVersions.Contains(instance.GameVersion, StringComparer.Ordinal) &&

@@ -11,22 +11,24 @@ internal sealed class ThemeColorEditor
     private readonly Color initial;
     private readonly int initialOpacity;
     private readonly Func<string, string, string> translate;
+    private readonly bool allowOpacity;
 
-    internal ThemeColorEditor(Color color, int opacity, Func<string, string, string> translate)
+    internal ThemeColorEditor(Color color, int opacity, Func<string, string, string> translate, bool allowOpacity = true)
     {
         initial = color;
         initialOpacity = opacity;
         this.translate = translate;
+        this.allowOpacity = allowOpacity;
     }
 
     internal Task<(Color Color, int Opacity)?> Open(Window owner)
     {
         var title = translate("颜色选择器", "Color picker");
+        var saveHint = translate("回车保存，Esc 取消。", "Enter to save, Esc to cancel.");
         var dialog = new Window
         {
             Title = title, Width = 650, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Brush.Parse("#181D30"), Foreground = Brush.Parse("#F0F2FF")
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var hsv = initial.ToHsv();
         var draftOpacity = initialOpacity;
@@ -53,13 +55,13 @@ internal sealed class ThemeColorEditor
         };
         fields.Children.Insert(3, Rule());
         fields.Children.Add(Rule());
-        var opacity = Channel(translate("不透明度", "Opacity"), 100, "%");
-        var hex = new TextBox { Width = 110, MaxLength = 9, FontFamily = FontFamily.Default };
+        var opacity = allowOpacity ? Channel(translate("不透明度", "Opacity"), 100, "%") : null;
+        var hex = new TextBox { Width = 110, MaxLength = allowOpacity ? 9 : 7, FontFamily = FontFamily.Default };
         Avalonia.Automation.AutomationProperties.SetName(hex, "HEX");
-        fields.Children.Add(Rule());
+        if (allowOpacity) fields.Children.Add(Rule());
         fields.Children.Add(new DockPanel { Children = { DockLeft(new TextBlock
             { Text = "HEX", VerticalAlignment = VerticalAlignment.Center, Margin = new(0,0,10,0) }), hex } });
-        var error = new TextBlock { Foreground = Brush.Parse("#FFAFAF"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         fields.Children.Add(error);
 
         var colorGrid = new Grid { ColumnDefinitions = new("*,22"), ColumnSpacing = 8 };
@@ -77,7 +79,7 @@ internal sealed class ThemeColorEditor
         columns.Children.Add(left);
         Grid.SetColumn(fields, 1);
         columns.Children.Add(fields);
-        var confirm = new Button { Content = translate("确认", "Confirm"), IsDefault = true, Background = Brush.Parse("#424C80") };
+        var confirm = new Button { Content = translate("确认", "Confirm"), IsDefault = true, Classes = { "accent" } };
         confirm.Click += (_, _) =>
         {
             if (!CommitHex()) return;
@@ -87,7 +89,7 @@ internal sealed class ThemeColorEditor
         close.Click += (_, _) => dialog.Close();
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right, Children = { confirm, close } };
-        dialog.Content = new Border { Background = dialog.Background, Padding = new(20, 14), Child =
+        dialog.Content = new Border { Padding = new(20, 14), Child =
             new StackPanel { Spacing = 12, Children =
                 { new TextBlock { Text = title, FontSize = 20, FontWeight = FontWeight.SemiBold }, columns, actions } } };
 
@@ -105,13 +107,17 @@ internal sealed class ThemeColorEditor
             hsv = new HsvColor(1, Read(hsvFields[0]) % 360, Read(hsvFields[1]) / 100d, Read(hsvFields[2]) / 100d);
             Refresh(hsvFields);
         };
-        opacity.ValueChanged += (_, _) =>
+        if (opacity is not null) opacity.ValueChanged += (_, _) =>
         {
             if (syncing) return;
             draftOpacity = Read(opacity);
             Refresh();
         };
-        hex.LostFocus += (_, _) => CommitHex();
+        InlineEdit.Bind(hex, saveHint, CommitHex, () =>
+        {
+            hex.Text = FormattedHex();
+            error.IsVisible = false;
+        });
         square.Picked += point =>
         {
             hsv = new HsvColor(1, hsv.H, point.X, 1-point.Y);
@@ -127,9 +133,9 @@ internal sealed class ThemeColorEditor
 
         NumericUpDown Channel(string label, int maximum, string? unit = null)
         {
-            var input = new NumericUpDown { Minimum = 0, Maximum = maximum, Increment = 1,
+            var input = new InlineNumber(saveHint) { Minimum = 0, Maximum = maximum, Increment = 1,
                 ClipValueToMinMax = true, FormatString = "0", Width = 68, MinHeight = 30,
-                ShowButtonSpinner = false, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                ShowButtonSpinner = false, AllowSpin = false, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 TextAlignment = TextAlignment.Right, Padding = new(6, 4) };
             var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
             Avalonia.Automation.AutomationProperties.SetName(input, label);
@@ -148,9 +154,12 @@ internal sealed class ThemeColorEditor
         {
             if (hex.Text == FormattedHex()) return true;
             var text = hex.Text?.Trim().TrimStart('#');
-            if (text is not { Length: 6 or 8 } || !text.All(Uri.IsHexDigit) || !Color.TryParse("#"+text, out var color))
+            if (text is not { Length: 6 or 8 } || (!allowOpacity && text.Length != 6) ||
+                !text.All(Uri.IsHexDigit) || !Color.TryParse("#"+text, out var color))
             {
-                error.Text = translate("请输入 6 位 RGB 或 8 位 ARGB。", "Enter a 6-digit RGB or 8-digit ARGB value.");
+                error.Text = allowOpacity
+                    ? translate("请输入 6 位 RGB 或 8 位 ARGB。", "Enter a 6-digit RGB or 8-digit ARGB value.")
+                    : translate("请输入 6 位 RGB。", "Enter a 6-digit RGB value.");
                 error.IsVisible = true;
                 return false;
             }
@@ -176,7 +185,7 @@ internal sealed class ThemeColorEditor
                 hsvFields[1].Value = (decimal)Math.Round(hsv.S*100);
                 hsvFields[2].Value = (decimal)Math.Round(hsv.V*100);
             }
-            opacity.Value = draftOpacity;
+            if (opacity is not null) opacity.Value = draftOpacity;
             hex.Text = FormattedHex();
             error.IsVisible = false;
             square.Update(hsv);
@@ -189,7 +198,7 @@ internal sealed class ThemeColorEditor
         {
             var color = hsv.ToRgb();
             var alpha = (int)Math.Round(draftOpacity * 255d / 100);
-            return $"#{alpha:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            return allowOpacity ? $"#{alpha:X2}{color.R:X2}{color.G:X2}{color.B:X2}" : $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         }
     }
 

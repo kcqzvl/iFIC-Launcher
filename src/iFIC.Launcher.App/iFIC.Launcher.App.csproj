@@ -4,6 +4,8 @@
     <AssemblyName>iFIC-Launcher</AssemblyName>
     <RootNamespace>iFIC.Launcher.App</RootNamespace>
     <Product>iFIC Launcher</Product>
+    <ApplicationIcon>Assets/ific-launcher.ico</ApplicationIcon>
+    <LauncherIconPng Condition="'$(LauncherIconPng)' == ''">Assets/ific-launcher.png</LauncherIconPng>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
@@ -12,8 +14,11 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <AvaloniaResource Include="Assets\1153402720.jpg" />
+    <AvaloniaResource Include="Assets\default.png" />
+    <AvaloniaResource Include="$(LauncherIconPng)" Link="Assets/ific-launcher.png" />
+    <AvaloniaResource Include="Assets\ific-launcher-rainbow.png" />
+    <AvaloniaResource Include="Assets\ific-launcher-white.png" />
     <AvaloniaResource Include="Assets\hanaei-avatar.png" />
-    <None Update="Assets\1153402720.jpg;Assets\hanaei-avatar.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\hanaei-avatar.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

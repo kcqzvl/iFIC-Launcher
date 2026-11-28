@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -8,7 +9,6 @@ namespace iFIC.Launcher.App;
 
 internal sealed class SmoothScrollViewer : ScrollViewer
 {
-    private const double ResponsePerSecond = 34;
     private readonly Action<TimeSpan> advanceFrame;
     private readonly bool horizontal;
     private readonly double step;
@@ -17,7 +17,7 @@ internal sealed class SmoothScrollViewer : ScrollViewer
     private double direction;
     private double wheelFraction;
     private double velocity;
-    private TimeSpan? previousFrame;
+    private long? previousFrame;
     private bool scrolling;
     private bool framePending;
     private bool settingOffset;
@@ -83,24 +83,27 @@ internal sealed class SmoothScrollViewer : ScrollViewer
 
     private void RequestFrame(TopLevel root)
     {
+        previousFrame ??= Stopwatch.GetTimestamp();
         if (framePending) return;
         framePending = true;
         root.RequestAnimationFrame(advanceFrame);
     }
 
-    private void Advance(TimeSpan now)
+    private void Advance(TimeSpan _)
     {
         framePending = false;
         if (!scrolling || TopLevel.GetTopLevel(this) is not { } root) return;
-        var elapsed = previousFrame is { } last ? Math.Clamp((now - last).TotalSeconds, 0, .064) : .008;
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = previousFrame is { } last ? Math.Min(Stopwatch.GetElapsedTime(last, now).TotalSeconds, .064) : 0;
         previousFrame = now;
         target = Math.Clamp(target, 0, Limit);
         var distance = Position - target;
         // Critical damping preserves speed across wheel ticks and brakes without overshooting.
-        var rate = velocity + ResponsePerSecond * distance;
-        var decay = Math.Exp(-ResponsePerSecond * elapsed);
+        var response = snapToStep ? 34 : 29;
+        var rate = velocity + response * distance;
+        var decay = Math.Exp(-response * elapsed);
         var remaining = (distance + rate * elapsed) * decay;
-        velocity = (velocity - ResponsePerSecond * rate * elapsed) * decay;
+        velocity = (velocity - response * rate * elapsed) * decay;
         var finished = Math.Abs(remaining) < .25 || distance * remaining <= 0;
         var next = finished ? target : target + remaining;
         settingOffset = true;

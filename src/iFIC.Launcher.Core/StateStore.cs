@@ -28,7 +28,9 @@ public sealed class StateStore(LauncherPaths paths)
                 state = Read(backup);
                 Write(main, state, null);
             }
-            return state;
+            return state.Settings.Theme == ThemeMode.Default
+                ? state with { Settings = state.Settings with { Theme = ThemeMode.Wallpaper } }
+                : state;
         }
     }
 

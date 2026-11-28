@@ -1,10 +1,10 @@
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using iFIC.Launcher.Core;
 
 namespace iFIC.Launcher.App;
@@ -18,8 +18,8 @@ internal sealed partial class LauncherWindow
     private bool versionRefreshFailed;
     private Action<bool>? updateDownloadPage;
     private Button? settingsSave;
-    private string modrinthQuery = "";
-    private ResourceProject[] searchResults = [];
+    private bool microsoftSignInExpanded;
+    private bool showCustomMicrosoftSignIn;
 
     private void DownloadsPage()
     {
@@ -28,7 +28,8 @@ internal sealed partial class LauncherWindow
         refresh.Content = Inline(8, Icon("download", 16), refreshTitle);
         Heading(T("下载", "Downloads"), refresh);
         var search = new TextBox { PlaceholderText = T("搜索版本", "Filter versions"), Text = gameQuery, IsEnabled = versions.Length > 0 };
-        var error = Label(T("无法刷新版本，请重试。", "Could not refresh versions. Try again."), Muted, 13);
+        InlineEdit.TrackDraft(search, T("回车确认，Esc 撤销本次筛选。", "Enter to keep the filter, Esc to revert it."));
+        var error = Label(T("无法刷新版本，请重试。", "Could not refresh versions. Try again."), 13);
         var list = new StackPanel { Spacing = 8 };
         search.TextChanged += (_, _) => { gameQuery = search.Text ?? ""; Load(); };
         page.Children.Add(search);
@@ -79,7 +80,7 @@ internal sealed partial class LauncherWindow
                         else expandedVersions.Remove(group);
                     }
                     if (expanded && items.Children.Count == 0) Append();
-                }, Label(entries.Length.ToString("N0"), Muted, 12)), 8));
+                }, Label(entries.Length.ToString("N0", model.Language.Culture), 12)), 8));
 
                 void Append()
                 {
@@ -87,14 +88,14 @@ internal sealed partial class LauncherWindow
                     if (entries.Length == 0)
                     {
                     items.Children.Add(Label(versions.Length == 0 && versionRefresh is not null
-                        ? T("正在加载版本…", "Loading versions…") : T("暂无版本", "No versions available"), Muted));
+                        ? T("正在加载版本…", "Loading versions…") : T("暂无版本", "No versions available")));
                         return;
                     }
                     foreach (var version in entries.Skip(displayed).Take(40))
                     {
                         var row = Button("", () => ConfigureInstance(version), available: true);
                         StyleDownloadRow(row);
-                        row.Content = Bar(Label(version.Id, Pale, 14), Icon("download", 15, Blue));
+                        row.Content = Bar(Label(version.Id, 14), Icon("download", 15));
                         ToolTip.SetTip(row, T("点击此行选择并下载", "Click this row to select and download"));
                         Avalonia.Automation.AutomationProperties.SetName(row,
                             T($"选择并下载 {version.Id}", $"Select and download {version.Id}"));
@@ -154,10 +155,18 @@ internal sealed partial class LauncherWindow
     private async Task ConfigureInstance(GameVersion game)
     {
         var name = new TextBox { Text = game.Id };
+        var setSuggestedName = InlineEdit.TrackDraft(name, InlineSaveHint);
         var loaders = new ComboBox { ItemsSource = Enum.GetValues<LoaderKind>().Select(LoaderName).ToArray(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var builds = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false };
-        var note = Label("", Muted, 12);
+        var note = Label("", 12);
+        var apiChoices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var apiTitle = Label("", 13);
+        var apiNote = Label("", 12);
+        var apiField = Stack(5, apiTitle, apiChoices, apiNote);
+        apiField.IsVisible = false;
+        Button? create = null;
         LoaderVersion[] available = [];
+        ResourceVersion[] apiVersions = [];
         CancellationTokenSource? listing = null;
         loaders.SelectionChanged += async (_, _) =>
         {
@@ -165,10 +174,19 @@ internal sealed partial class LauncherWindow
             var loader = (LoaderKind)Math.Max(0, loaders.SelectedIndex);
             var request = new CancellationTokenSource();
             listing = request;
-            name.Text = loader == LoaderKind.Vanilla ? game.Id : $"{game.Id} {LoaderName(loader)}";
+            setSuggestedName(loader == LoaderKind.Vanilla ? game.Id : $"{game.Id} {LoaderName(loader)}");
             builds.IsEnabled = false;
             builds.ItemsSource = null;
+            var api = LauncherViewModel.LoaderApi(loader);
+            apiField.IsVisible = api.HasValue;
+            apiTitle.Text = api?.Title;
+            Avalonia.Automation.AutomationProperties.SetName(apiChoices, api?.Title ?? "");
+            apiChoices.IsEnabled = false;
+            apiChoices.ItemsSource = null;
+            apiNote.Text = "";
             available = [];
+            apiVersions = [];
+            UpdateCreate();
             note.Text = loader == LoaderKind.Vanilla ? "" : T("正在加载版本…", "Loading loader versions…");
             try
             {
@@ -180,184 +198,107 @@ internal sealed partial class LauncherWindow
                 builds.IsEnabled = available.Length != 0;
                 builds.SelectedIndex = available.Length > 0 ? 0 : -1;
                 note.Text = available.Length == 0 ? T("此版本没有可用加载器", "No loader versions available for this release") : "";
+                if (api is { } companion && available.Length != 0)
+                    await LoadApiAsync(loader, companion.Slug, request);
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-            catch (Exception e) { if (ReferenceEquals(listing, request)) note.Text = e.Message; }
+            catch (Exception error)
+            {
+                if (ReferenceEquals(listing, request))
+                    note.Text = T("无法加载可用的加载器版本。", "Could not load available loader versions.") + " " + model.DescribeError(error);
+            }
             finally
             {
-                if (ReferenceEquals(listing, request)) listing = null;
+                if (ReferenceEquals(listing, request))
+                {
+                    listing = null;
+                    UpdateCreate();
+                }
                 request.Dispose();
             }
         };
-        var content = Stack(12, Field(T("游戏版本", "Game version"), Label(game.Id, Blue)),
+        builds.SelectionChanged += (_, _) => UpdateCreate();
+        var content = Stack(12, Field(T("游戏版本", "Game version"), Label(game.Id)),
             Field(T("版本名称", "Version name"), name), Field(T("加载器", "Loader"), loaders),
-            Field(T("加载器版本", "Loader version"), builds), note);
-        var accepted = await Dialog(T("新建版本", "New version"), content, T("创建并安装", "Create and install"));
-        listing?.Cancel();
+            Field(T("加载器版本", "Loader version"), builds), apiField, note);
+        var accepted = await Dialog(T("新建版本", "New version"), content, T("创建并安装", "Create and install"),
+            button => { create = button; UpdateCreate(); });
+        if (listing is { } pending)
+        {
+            listing = null;
+            pending.Cancel();
+        }
         if (!accepted) return;
         var kind = (LoaderKind)loaders.SelectedIndex;
         var loaderVersion = builds.SelectedIndex >= 0 ? available[builds.SelectedIndex] : null;
-        var instance = model.Instances.Create(name.Text ?? "", game, kind, loaderVersion);
+        var apiIndex = apiChoices.SelectedIndex - 1;
+        var instance = model.Instances.Create(name.Text ?? "", game, kind, loaderVersion) with
+        {
+            LoaderApiVersion = (uint)apiIndex < apiVersions.Length ? apiVersions[apiIndex].Id : null
+        };
         model.AddInstance(instance);
         Navigate(Section.Home);
         await model.InstallAsync(instance);
-    }
 
-    private void ResourcesPage()
-    {
-        Heading(T("资源", "Resources"));
-        if (model.CurrentInstance is not { } instance)
+        void UpdateCreate()
         {
-            page.Children.Add(Empty(T("请先创建版本", "Create a version first"), "boxes"));
-            return;
+            if (create is not null)
+                create.IsEnabled = listing is null && (loaders.SelectedIndex == (int)LoaderKind.Vanilla || builds.SelectedIndex >= 0);
         }
-        var category = Row();
-        foreach (var kind in Enum.GetValues<ResourceKind>())
-            category.Children.Add(Button(ResourceName(kind), () =>
-            {
-                resourceKind = kind;
-                searchResults = [];
-                Render();
-            }, resourceKind == kind ? "accent" : null));
-        page.Children.Add(category);
-        var toolbar = Row(
-            Button(T("导入文件", "Import files"), async () =>
-            {
-                var files = await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = true,
-                    Title = T("选择资源文件", "Choose resource files") });
-                await ImportResources(instance, files.Select(x => x.TryGetLocalPath()).OfType<string>().ToArray());
-            }, icon: "plus"),
-            Button(T("打开目录", "Open folder"), () => Open(model.Resources.Folder(Settings, instance, resourceKind), true), icon: "folder"));
-        var resourceTitle = Bar(Label(T("本地资源", "Local resources"), Pale, 17, FontWeight.SemiBold), toolbar);
-        page.Children.Add(resourceTitle);
-        var local = model.Resources.LocalWithDisabled(Settings, instance, resourceKind);
-        if (local.Length == 0) page.Children.Add(Empty(T("此类别暂无资源", "No local resources in this category"), "folder"));
-        else
+
+        async Task LoadApiAsync(LoaderKind loader, string slug, CancellationTokenSource request)
         {
-            foreach (var item in local)
+            apiNote.Text = T("正在检查兼容版本…", "Checking compatibility…");
+            try
             {
-                page.Children.Add(Item((item.Enabled ? T("已启用", "Enabled") : T("已禁用", "Disabled"))
-                    + (item.Size == 0 ? "" : $"  /  {item.Size / 1024:N0} KiB"), item.Name, Row(
-                    Button(item.Enabled ? T("禁用", "Disable") : T("启用", "Enable"), () =>
-                    {
-                        model.Resources.Toggle(Settings, instance, resourceKind, item);
-                        Render();
-                    }),
-                    ActionIcon(T("从 Modrinth 更新", "Update from Modrinth"), "download", async () =>
-                    {
-                        ResourceProject? project = null;
-                        await model.RunAsync(async (_, token) => project = await model.Resources.IdentifyAsync(item, token));
-                        if (project is not null) await InstallResource(instance, resourceKind, project, item);
-                        else if (model.Message is null)
-                            model.Post(T("Modrinth 无法识别此文件。", "Modrinth could not identify this file."));
-                    }),
-                    ActionIcon(T("删除资源", "Delete resource"), "trash", async () =>
-                    {
-                        if (!await Dialog(T("删除资源", "Delete resource"), Label(item.Name), T("删除", "Delete"))) return;
-                        model.Resources.Delete(Settings, instance, resourceKind, item);
-                        Render();
-                    }))));
+                var target = new InstanceConfig(Guid.Empty, game.Id, game.Id, loader, available[0].Id);
+                var versions = await model.Resources.VersionsAsync(target, ResourceKind.Mod, slug, request.Token);
+                if (!ReferenceEquals(listing, request)) return;
+                apiVersions = versions;
+                apiChoices.ItemsSource = new[] { T("不安装", "Do not install") }.Concat(versions.Select(version => version.Number)).ToArray();
+                apiChoices.SelectedIndex = versions.Length == 0 ? 0 : 1;
+                apiChoices.IsEnabled = versions.Length != 0;
+                apiNote.Text = versions.Length == 0 ? T("暂无兼容版本", "No compatible versions") : "";
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                if (!ReferenceEquals(listing, request)) return;
+                apiNote.Text = T("配套组件版本加载失败。", "Could not load companion versions.") + " " + model.DescribeError(error);
             }
         }
+    }
 
-        var kindAtRender = resourceKind;
-        DragDrop.SetAllowDrop(page, true);
-        if (pageDrop is not null) page.RemoveHandler(DragDrop.DropEvent, pageDrop);
-        if (pageDrag is not null) page.RemoveHandler(DragDrop.DragOverEvent, pageDrag);
-        pageDrag = (_, eventArgs) =>
+    private void ExtensionsPage()
+    {
+        Heading(T("拓展", "Extensions"));
+        var title = T("允许拖动悬浮窗", "Allow dragging status pop-ups");
+        var toggle = new ToggleSwitch
         {
-            eventArgs.DragEffects = !model.Busy && eventArgs.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
-            eventArgs.Handled = true;
+            IsChecked = Settings.StatusPopupDraggable,
+            OnContent = T("开启", "On"),
+            OffContent = T("关闭", "Off")
         };
-        pageDrop = async (_, eventArgs) =>
+        Avalonia.Automation.AutomationProperties.SetName(toggle, title);
+        toggle.IsCheckedChanged += (_, _) =>
         {
-            eventArgs.Handled = true;
-            if (section != Section.Resources || model.Busy || resourceKind != kindAtRender) return;
-            await ImportResources(instance, (eventArgs.DataTransfer.TryGetFiles() ?? [])
-                .Select(x => x.TryGetLocalPath()).OfType<string>().Where(File.Exists).ToArray());
+            var value = toggle.IsChecked == true;
+            if (value == Settings.StatusPopupDraggable) return;
+            try { model.SetStatusPopupDraggable(value); }
+            catch (Exception error)
+            {
+                toggle.IsChecked = Settings.StatusPopupDraggable;
+                model.Report(error);
+            }
         };
-        page.AddHandler(DragDrop.DragOverEvent, pageDrag);
-        page.AddHandler(DragDrop.DropEvent, pageDrop);
-
-        page.Children.Add(Label("Modrinth", Pale, 17, FontWeight.SemiBold, new(0, 10, 0, 0)));
-        if (resourceKind == ResourceKind.Mod && instance.Loader == LoaderKind.Vanilla)
-        {
-            page.Children.Add(Label(T("搜索模组需要选择带加载器的版本。", "Select a version with a loader to search for mods."), Muted));
-            return;
-        }
-        var query = new TextBox { Text = modrinthQuery, PlaceholderText = T("搜索兼容资源", "Search compatible projects") };
-        var search = Button(T("搜索", "Search"), async () =>
-        {
-            modrinthQuery = query.Text ?? "";
-            await model.RunAsync(async (_, token) =>
-                searchResults = await model.Resources.SearchAsync(instance, kindAtRender, modrinthQuery, token));
-            if (searchResults.Length == 0 && model.Message is null) model.Post(T("没有找到兼容资源", "No compatible projects found"));
-        }, "accent", "search");
-        query.KeyDown += (_, e) => { if (e.Key == Key.Enter && search.IsEnabled) search.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent)); };
-        page.Children.Add(Bar(query, search));
-        foreach (var item in searchResults)
-            page.Children.Add(Item(item.Description, item.Title,
-                Button(T("选择版本", "Versions"), () => InstallResource(instance, kindAtRender, item), icon: "download")));
+        page.Children.Add(Panel(Bar(Label(title, 15, FontWeight.SemiBold), toggle)));
+        page.Children.Add(Label(T("持续更新中......", "More updates coming......")));
     }
-
-    private EventHandler<DragEventArgs>? pageDrop;
-    private EventHandler<DragEventArgs>? pageDrag;
-
-    private async Task ImportResources(InstanceConfig instance, string[] paths)
-    {
-        var kind = resourceKind;
-        if (paths.Length == 0) return;
-        await model.RunAsync(async (_, token) =>
-        {
-            foreach (var path in paths)
-                await model.Resources.ImportAsync(Settings, instance, kind, path, token);
-            model.Post(T($"已导入 {paths.Length} 个资源", $"Imported {paths.Length} resource(s)"));
-        });
-    }
-
-    private async Task InstallResource(InstanceConfig instance, ResourceKind kind, ResourceProject project, LocalResource? replace = null)
-    {
-        ResourceVersion[] options = [];
-        await model.RunAsync(async (_, token) => options = await model.Resources.VersionsAsync(instance, kind, project.Id, token));
-        if (options.Length == 0)
-        {
-            if (model.Message is null) model.Post(T("没有兼容版本", "No compatible versions"));
-            return;
-        }
-        var versionsBox = new ComboBox { ItemsSource = options.Select(x => $"{x.Number}  ·  {x.Name}").ToArray(),
-            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-        if (!await Dialog(project.Title, Field(T("兼容版本", "Compatible version"), versionsBox))) return;
-
-        ResourceInstallItem[] plan = [];
-        await model.RunAsync(async (_, token) => plan = await model.Resources.PlanAsync(instance, kind, project, options[versionsBox.SelectedIndex], token));
-        if (plan.Length == 0) return;
-        var stack = new StackPanel { Spacing = 8 };
-        foreach (var item in plan)
-            stack.Children.Add(Label($"{item.Title}  /  {item.Version.Number}  /  " +
-                (item.Optional ? T("可选", "Optional") : T("必需", "Required"))));
-        var optional = new CheckBox { Content = T("同时安装可选依赖", "Include optional dependencies"), IsVisible = plan.Any(x => x.Optional) };
-        stack.Children.Add(optional);
-        if (!await Dialog(T("安装资源", "Install resources"), stack, T("安装", "Install"))) return;
-        var selected = plan.Where(x => !x.Optional || optional.IsChecked == true).ToArray();
-        await model.RunAsync(async (progress, token) =>
-        {
-            await model.Resources.InstallAsync(Settings, instance, selected, progress, token, replace);
-            model.Post(T("资源安装完成", "Resources installed"));
-        });
-    }
-
-    private string ResourceName(ResourceKind kind) => kind switch
-    {
-        ResourceKind.Mod => T("模组", "Mods"),
-        ResourceKind.ResourcePack => T("资源包", "Resource packs"),
-        _ => T("光影", "Shaders")
-    };
 
     private void AccountsPage()
     {
         Heading(T("账户", "Accounts"), Row(
             Button(T("添加离线账户", "Add offline account"), AddOffline, icon: "plus"),
-            Button(T("Microsoft 登录", "Microsoft sign-in"), Microsoft, "accent", "user")));
+            Button(T("添加正版账号", "Add Microsoft account"), Microsoft, "accent", "user")));
         if (model.State.Accounts.Length == 0) page.Children.Add(Empty(T("暂无账户", "No accounts"), "user"));
         foreach (var account in model.State.Accounts)
         {
@@ -383,39 +324,121 @@ internal sealed partial class LauncherWindow
     private async Task AddOffline()
     {
         var name = new TextBox { MaxLength = 16 };
+        InlineEdit.TrackDraft(name, InlineSaveHint);
         if (await Dialog(T("添加离线账户", "Add offline account"), Field(T("玩家名称", "Player name"), name)))
             model.AddAccount(model.Accounts.Offline(name.Text ?? ""));
     }
 
     private async Task Microsoft()
     {
-        if (string.IsNullOrWhiteSpace(Settings.MicrosoftClientId))
+        var method = Settings.MicrosoftSignIn;
+        var client = AccountService.ClientIdForSignIn(Settings);
+        if (client is null)
         {
-            Navigate(Section.Settings);
-            model.Post(T("请先填写 Microsoft Client ID。", "Set a Microsoft Client ID first."), error: true);
+            if (method == MicrosoftSignInMethod.ClientId)
+            {
+                var message = T("请填写具备 Minecraft 登录权限的自定义 Client ID。",
+                    "Enter a custom Client ID with permission to sign in to Minecraft.");
+                if (await Dialog(T("添加正版账号", "Add Microsoft account"), Label(message),
+                    T("配置 Client ID", "Configure Client ID")))
+                {
+                    microsoftSignInExpanded = showCustomMicrosoftSignIn = true;
+                    Navigate(Section.Settings);
+                }
+            }
+            else
+                model.Post(T("此构建尚未启用微软正版登录。", "Microsoft sign-in is unavailable in this build."));
             return;
         }
+        if (method != MicrosoftSignInMethod.DeviceCode)
+        {
+            var useDeviceCode = false;
+            await model.RunAsync(async (_, token) =>
+            {
+                using var browser = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var prompt = new Window { Title = T("微软登录", "Microsoft sign-in"), Width = 445, SizeToContent = SizeToContent.Height,
+                    CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+                var body = Stack(12,
+                    Label(T("在浏览器中完成微软登录", "Complete Microsoft sign-in in your browser"), 17, FontWeight.SemiBold),
+                    Row(Button(T("改用设备码", "Use a device code"), () =>
+                    {
+                        useDeviceCode = true;
+                        browser.Cancel();
+                    }, "accent", available: true),
+                    Button(T("取消", "Cancel"), () => browser.Cancel(), available: true)));
+                body.Margin = new(19);
+                prompt.Content = body;
+                void CancelOnClose(object? sender, EventArgs args) => browser.Cancel();
+                prompt.Closed += CancelOnClose;
+                try
+                {
+                    prompt.Show(this);
+                    var account = await model.Accounts.SignInWithBrowserAsync(client, uri => OpenMicrosoftSignIn(uri, browser.Token), browser.Token);
+                    model.AddAccount(account);
+                    model.Post(T("Microsoft 登录成功", "Microsoft sign-in complete"));
+                    Activate();
+                }
+                catch (OperationCanceledException) when (browser.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    if (!useDeviceCode) model.Post(T("操作已取消", "Operation cancelled"));
+                }
+                finally
+                {
+                    prompt.Closed -= CancelOnClose;
+                    prompt.Close();
+                }
+            }, "Microsoft browser");
+            if (useDeviceCode) await MicrosoftDeviceCodeAsync(client);
+            return;
+        }
+        await MicrosoftDeviceCodeAsync(client);
+    }
+
+    private async Task MicrosoftDeviceCodeAsync(string client)
+    {
         Window? codeWindow = null;
         var complete = false;
         await model.RunAsync(async (_, token) =>
         {
             try
             {
-                var account = await model.Accounts.SignInAsync(Settings.MicrosoftClientId, new Progress<DevicePrompt>(prompt =>
+                var account = await model.Accounts.SignInAsync(client, new Progress<DevicePrompt>(async prompt =>
                 {
-                    codeWindow = new Window { Title = "Microsoft", Width = 430, Height = 205, CanResize = false,
+                    if (complete || token.IsCancellationRequested) return;
+                    var window = new Window { Title = T("微软设备码登录", "Microsoft device sign-in"), Width = 430, SizeToContent = SizeToContent.Height, CanResize = false,
                         WindowStartupLocation = WindowStartupLocation.CenterOwner };
-                    codeWindow.Closed += (_, _) => { if (!complete) model.Cancel(); };
-                    var body = Stack(12, Label(T("在浏览器中输入代码", "Enter this code in the browser"), Pale, 17, FontWeight.SemiBold),
-                        Label(prompt.Code, Blue, 24, FontWeight.SemiBold),
+                    codeWindow = window;
+                    window.Closed += (_, _) => { if (!complete) model.Cancel(); };
+                    var hint = Label(T("在微软网页中输入设备码。", "Enter this device code on the Microsoft page."), 13);
+                    var body = Stack(12, Label(T("设备码登录", "Device code sign-in"), 17, FontWeight.SemiBold),
+                        Label(prompt.Code, 24, FontWeight.SemiBold),
+                        hint,
                         Row(Button(T("打开浏览器", "Open browser"), () => Open(prompt.Url), "accent", available: true),
-                            Button(T("复制代码", "Copy code"), async () => { if (Clipboard is { } clipboard) await clipboard.SetTextAsync(prompt.Code); }, available: true),
-                            Button(T("取消", "Cancel"), () => codeWindow.Close(), available: true)));
+                            Button(T("复制代码", "Copy code"), CopyCodeAsync, available: true),
+                            Button(T("取消", "Cancel"), () => window.Close(), available: true)));
                     body.Margin = new(19);
-                    codeWindow.Content = body;
-                    codeWindow.Show(this);
+                    window.Content = body;
+                    window.Show(this);
+                    await CopyCodeAsync();
+                    if (complete || token.IsCancellationRequested) return;
                     try { Open(prompt.Url); }
                     catch (Exception) { }
+
+                    async Task CopyCodeAsync()
+                    {
+                        try
+                        {
+                            if (Clipboard is not { } clipboard) return;
+                            await clipboard.SetTextAsync(prompt.Code);
+                            hint.Text = T("设备码已复制，请在微软网页粘贴。",
+                                "Device code copied. Paste it on the Microsoft page.");
+                        }
+                        catch (Exception)
+                        {
+                            hint.Text = T("剪贴板暂不可用，请在微软网页输入设备码。",
+                                "Clipboard unavailable. Enter the code on the Microsoft page.");
+                        }
+                    }
                 }), token);
                 model.AddAccount(account);
                 model.Post(T("Microsoft 登录成功", "Microsoft sign-in complete"));
@@ -425,16 +448,35 @@ internal sealed partial class LauncherWindow
                 complete = true;
                 codeWindow?.Close();
             }
-        });
+        }, "Microsoft device");
     }
 
-    private void SettingsPage()
+    private void SettingsPage(LauncherSettings? settingsDraft)
     {
+        var draft = settingsDraft ?? Settings;
         Heading(T("设置", "Settings"));
         page.Children.Add(AppearanceSettings());
+        var versionIsolation = new ToggleSwitch
+        {
+            IsChecked = draft.VersionIsolation,
+            OnContent = T("开启", "On"),
+            OffContent = T("关闭", "Off")
+        };
+        var isolationLabel = T("版本隔离", "Version isolation");
+        Avalonia.Automation.AutomationProperties.SetName(versionIsolation, isolationLabel);
+        page.Children.Add(Panel(Bar(Stack(4, Label(isolationLabel, 15, FontWeight.SemiBold),
+            Label(T("开启后，各版本使用独立的存档和模组目录。关闭后共用游戏目录。",
+                "Use separate saves and mods for each version, or share the game directory."), 12)), versionIsolation)));
         var titleLabel = T("启动器标题", "Launcher title");
-        var title = new TextBox { Text = LauncherTitle, PlaceholderText = DefaultLauncherTitle };
+        var title = new TextBox { Text = settingsDraft?.LauncherTitle ?? LauncherTitle, PlaceholderText = DefaultLauncherTitle };
         Avalonia.Automation.AutomationProperties.SetName(title, titleLabel);
+        InlineEdit.Bind(title, InlineSaveHint, () => SaveField(() =>
+        {
+            var value = LimitTitle(title.Text?.Trim() ?? "");
+            if (value != (Settings.LauncherTitle ?? "")) model.SaveSettings(Settings with { LauncherTitle = value });
+            UpdateLauncherTitle();
+            title.Text = LauncherTitle;
+        }), () => title.Text = LauncherTitle);
         title.TextChanged += (_, _) =>
         {
             var current = title.Text ?? "";
@@ -445,53 +487,178 @@ internal sealed partial class LauncherWindow
             title.CaretIndex = caret;
         };
         page.Children.Add(Field(titleLabel, title));
-        var (memoryPanel, readMemory) = MemorySettings();
+        var (memoryPanel, readMemory) = MemorySettings(draft.MemoryAllocation);
         page.Children.Add(memoryPanel);
-        var directory = new TextBox { Text = Settings.GameDirectory };
+        var directory = new TextBox { Text = draft.GameDirectory };
+        InlineEdit.Bind(directory, InlineSaveHint, () => SaveField(() =>
+        {
+            var path = NormalizeGameDirectory(directory.Text);
+            if (!LocalVersions.SameDirectory(path, Settings.GameDirectory))
+                model.SaveSettings(Settings with { GameDirectory = path });
+            directory.Text = Settings.GameDirectory;
+        }), () => directory.Text = Settings.GameDirectory);
         var pick = ActionIcon(T("选择游戏目录", "Choose game directory"), "folder", async () =>
         {
             var folder = (await StorageProvider.OpenFolderPickerAsync(new()
                 { Title = T("选择游戏目录", "Choose game directory"), AllowMultiple = false })).FirstOrDefault();
-            if (folder?.TryGetLocalPath() is { } value) directory.Text = value;
+            if (folder?.TryGetLocalPath() is { } value)
+            {
+                directory.Text = value;
+                directory.Focus();
+                directory.CaretIndex = value.Length;
+            }
         });
-        var language = new ComboBox { ItemsSource = new[] { "简体中文", "English" }, SelectedIndex = model.Chinese ? 0 : 1, HorizontalAlignment = HorizontalAlignment.Stretch };
-        var mirror = new CheckBox { Content = T("启用 BMCLAPI 镜像", "Enable the BMCLAPI mirror"), IsChecked = Settings.UseMirror };
-        var threads = new NumericUpDown { Minimum = 1, Maximum = 32, Value = Settings.ParallelDownloads, Increment = 1 };
-        var client = new TextBox { Text = Settings.MicrosoftClientId, PlaceholderText = "00000000-0000-0000-0000-000000000000" };
-        settingsSave = Button(T("保存设置", "Save settings"), async () =>
+        var languageLabel = T("显示语言", "Display language");
+        var language = new ComboBox
+        {
+            ItemsSource = InterfaceLanguage.Options, SelectedItem = model.Language,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        Avalonia.Automation.AutomationProperties.SetName(language, languageLabel);
+        var mirror = new CheckBox { Content = T("启用 BMCLAPI 镜像", "Enable the BMCLAPI mirror"), IsChecked = draft.UseMirror };
+        var threadsLabel = T("并发下载数", "Concurrent downloads");
+        var threads = new InlineNumber(InlineSaveHint)
+        {
+            Minimum = 1, Maximum = 32, Value = draft.ParallelDownloads,
+            ShowButtonSpinner = false, AllowSpin = false, NumberFormat = model.Language.Culture.NumberFormat,
+            SavedValue = () => Settings.ParallelDownloads
+        };
+        Avalonia.Automation.AutomationProperties.SetName(threads, threadsLabel);
+        threads.Save = () => SaveField(() =>
+        {
+            var value = (int)(threads.Value ?? Settings.ParallelDownloads);
+            if (value != Settings.ParallelDownloads) model.SaveSettings(Settings with { ParallelDownloads = value });
+            threads.Value = value;
+        });
+        var (signInPanel, readSignIn) = MicrosoftSignInSettings(draft);
+        settingsSave = Button(T("保存设置", "Save settings"), () =>
         {
             if (model.Busy) return;
-            var path = directory.Text?.Trim() ?? "";
-            if (!System.IO.Path.IsPathFullyQualified(path)) throw new ArgumentException(T("请输入完整游戏目录。", "Enter the absolute game directory."));
-            path = System.IO.Path.GetFullPath(path);
-            var id = client.Text?.Trim();
-            if (!string.IsNullOrEmpty(id) && !Guid.TryParse(id, out _)) throw new ArgumentException(T("Client ID 必须为有效的 GUID。", "Client ID must be a valid GUID."));
-            if (!string.Equals(path, Settings.GameDirectory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
-                model.State.Instances.Length > 0)
+            var edited = ReadDraft();
+            var path = NormalizeGameDirectory(edited.GameDirectory);
+            var method = edited.MicrosoftSignIn;
+            var id = method == MicrosoftSignInMethod.ClientId ? edited.MicrosoftClientId?.Trim() : Settings.MicrosoftClientId;
+            if (string.IsNullOrWhiteSpace(id)) id = null;
+            if (method == MicrosoftSignInMethod.ClientId) id = ValidateClientId(id);
+            model.SaveSettings(edited with
             {
-                if (!await Dialog(T("切换游戏目录", "Change game directory"),
-                    Label(T("切换后，原目录中的版本和存档仍保留。新目录中的版本需要重新安装。",
-                        "The old directory retains its versions and saves. Install the versions again in the new directory.")))) return;
-                model.SwitchGameDirectory(path);
-            }
-            var selectedLanguage = language.SelectedIndex == 1 ? "en" : "zh-CN";
-            var languageChanged = selectedLanguage != Settings.Language;
-            model.SaveSettings(Settings with { GameDirectory = path, Language = selectedLanguage,
-                UseMirror = mirror.IsChecked == true, ParallelDownloads = (int)(threads.Value ?? 8),
-                MicrosoftClientId = string.IsNullOrEmpty(id) ? null : id,
-                LauncherTitle = LimitTitle(title.Text?.Trim() ?? ""), MemoryAllocation = readMemory() });
+                GameDirectory = path, MicrosoftClientId = id,
+                LauncherTitle = LimitTitle(edited.LauncherTitle?.Trim() ?? "")
+            });
             UpdateLauncherTitle();
             title.Text = LauncherTitle;
             model.Post(T("设置已保存", "Settings saved"));
-            if (languageChanged) Render();
         }, "accent", "check");
-        page.Children.Add(Field(T("游戏目录", "Game directory"), Bar(directory, pick)));
-        page.Children.Add(Field(T("显示语言", "Display language"), language));
-        page.Children.Add(Field(T("并发下载数", "Concurrent downloads"), threads));
+        var directoryLabel = T("游戏目录", "Game directory");
+        Avalonia.Automation.AutomationProperties.SetName(directory, directoryLabel);
+        page.Children.Add(Field(directoryLabel, Bar(directory, pick)));
+        page.Children.Add(Field(languageLabel, language));
+        page.Children.Add(Field(threadsLabel, threads));
         page.Children.Add(mirror);
-        page.Children.Add(Field("Microsoft Client ID", client));
+        page.Children.Add(signInPanel);
         page.Children.Add(Row(settingsSave,
             Button(T("打开日志目录", "Open log directory"), () => Open(model.Paths.Logs, true), icon: "folder", available: true),
             Button(T("运行日志", "Game log"), ShowGameLog, icon: "file", available: true)));
+        language.SelectionChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (section != Section.Settings || !language.IsAttachedToVisualTree() ||
+                language.SelectedItem is not InterfaceLanguage selected || selected == model.Language) return;
+            var edited = ReadDraft();
+            try { model.SetLanguage(selected); }
+            catch (Exception error)
+            {
+                language.SelectedItem = model.Language;
+                model.Report(error);
+                return;
+            }
+            Render(edited);
+        }, DispatcherPriority.Input);
+
+        LauncherSettings ReadDraft()
+        {
+            var (method, clientId) = readSignIn();
+            return Settings with
+            {
+                GameDirectory = directory.Text ?? "", LauncherTitle = title.Text ?? "",
+                UseMirror = mirror.IsChecked == true, ParallelDownloads = (int)(threads.Value ?? 8),
+                MicrosoftSignIn = method, MicrosoftClientId = clientId,
+                MemoryAllocation = readMemory(), VersionIsolation = versionIsolation.IsChecked == true
+            };
+        }
+    }
+
+    private string InlineSaveHint => T("回车保存，Esc 取消。", "Enter to save, Esc to cancel.");
+
+    private bool SaveField(Action save)
+    {
+        if (model.Busy) return false;
+        try { save(); return true; }
+        catch (Exception error) { model.Report(error); return false; }
+    }
+
+    private string ValidateClientId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            throw new ArgumentException(T("请输入 Microsoft Client ID。", "Enter a Microsoft Client ID."));
+        return AccountService.NormalizeClientId(id)
+            ?? throw new ArgumentException(T("Client ID 必须为有效的 GUID。", "Client ID must be a valid GUID."));
+    }
+
+    private string NormalizeGameDirectory(string? text)
+    {
+        var path = text?.Trim() ?? "";
+        if (!Path.IsPathFullyQualified(path))
+            throw new ArgumentException(T("请输入完整游戏目录。", "Enter the absolute game directory."));
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+
+    private (Control View, Func<(MicrosoftSignInMethod Method, string? ClientId)> Read) MicrosoftSignInSettings(LauncherSettings draft)
+    {
+        var browserName = T("微软浏览器登录", "Microsoft browser sign-in");
+        var deviceName = T("设备码登录", "Device code sign-in");
+        var customName = T("Client ID 登录", "Client ID sign-in");
+        var configure = showCustomMicrosoftSignIn;
+        showCustomMicrosoftSignIn = false;
+        var method = configure ? MicrosoftSignInMethod.ClientId : draft.MicrosoftSignIn;
+        var device = new RadioButton { GroupName = "MicrosoftSignIn", Content = deviceName, IsChecked = method == MicrosoftSignInMethod.DeviceCode };
+        var custom = new RadioButton { GroupName = "MicrosoftSignIn", Content = customName, IsChecked = method == MicrosoftSignInMethod.ClientId };
+        var browser = new RadioButton { GroupName = "MicrosoftSignIn", Content = browserName, IsChecked = device.IsChecked != true && custom.IsChecked != true };
+        var summary = Label("", 12);
+        var client = new TextBox
+        {
+            Text = draft.MicrosoftClientId, PlaceholderText = T("自定义应用的 Client ID", "Custom app client ID")
+        };
+        Avalonia.Automation.AutomationProperties.SetName(client, "Microsoft Client ID");
+        InlineEdit.Bind(client, InlineSaveHint, () => SaveField(() =>
+        {
+            var id = ValidateClientId(client.Text);
+            if (id != Settings.MicrosoftClientId) model.SaveSettings(Settings with { MicrosoftClientId = id });
+            client.Text = Settings.MicrosoftClientId;
+        }), () => client.Text = Settings.MicrosoftClientId);
+        var clientField = new DisclosureBody(Field("Microsoft Client ID", client), custom.IsChecked == true);
+        browser.IsCheckedChanged += (_, _) => UpdateSummary();
+        device.IsCheckedChanged += (_, _) => UpdateSummary();
+        custom.IsCheckedChanged += (_, _) =>
+        {
+            clientField.SetExpanded(custom.IsChecked == true);
+            UpdateSummary();
+        };
+        UpdateSummary();
+        var choices = Stack(6, browser, device, custom, clientField);
+        choices.Margin = new(10, 4, 0, 0);
+        var panel = Panel(Disclosure(T("正版登录方式", "Microsoft sign-in"), choices,
+            microsoftSignInExpanded, open => microsoftSignInExpanded = open, summary), 8);
+        if (configure) Dispatcher.UIThread.Post(() => client.Focus(), DispatcherPriority.Loaded);
+        return (panel, () => (Selected(), client.Text));
+
+        MicrosoftSignInMethod Selected() => custom.IsChecked == true ? MicrosoftSignInMethod.ClientId
+            : device.IsChecked == true ? MicrosoftSignInMethod.DeviceCode : MicrosoftSignInMethod.Browser;
+
+        void UpdateSummary() => summary.Text = Selected() switch
+        {
+            MicrosoftSignInMethod.ClientId => customName,
+            MicrosoftSignInMethod.DeviceCode => deviceName,
+            _ => browserName
+        };
     }
 }

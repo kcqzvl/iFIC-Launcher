@@ -18,12 +18,15 @@ internal sealed class AcrylicSurface : Grid
     private readonly Border grain;
     private readonly Border coating;
     private readonly ThemeLayer layer;
+    internal ThemeLayer Layer => layer;
+    internal bool UsesFrameTint { get; }
     private static readonly Lazy<ImageBrush> GrainBrush = new(CreateGrain);
 
     internal AcrylicSurface(LauncherPalette palette, Control? content, ThemeLayer layer = ThemeLayer.Secondary,
-        Thickness padding = default)
+        Thickness padding = default, bool usesFrameTint = true)
     {
         this.layer = layer;
+        UsesFrameTint = usesFrameTint;
         backdrop = new WallpaperSample { IsHitTestVisible = false };
         RenderOptions.SetBitmapInterpolationMode(backdrop, BitmapInterpolationMode.LowQuality);
         grain = new Border { IsHitTestVisible = false, Background = GrainBrush.Value };
@@ -48,10 +51,11 @@ internal sealed class AcrylicSurface : Grid
     {
         var style = palette.For(layer);
         var opacity = (byte)Math.Round(style.Opacity * 255d / 100);
-        coating.Background = style.Material == SurfaceMaterial.Acrylic
+        coating.Background = UsesFrameTint ? palette.FrameFill : style.Material == SurfaceMaterial.Acrylic
             ? Tint(style.Color, opacity)
             : LauncherPalette.Brush(style.Color, opacity);
-        coating.BorderBrush = LauncherPalette.Brush(palette.Accent, 88);
+        coating.BorderBrush = UsesFrameTint ? palette.ControlBorder :
+            layer == ThemeLayer.Page ? palette.PageFrame : LauncherPalette.Brush(palette.Accent, 88);
         grain.IsVisible = style.Material == SurfaceMaterial.Acrylic;
         backdrop.SampleStyle = style;
         backdrop.Desaturation = style.SaturationOpacity / 100d;

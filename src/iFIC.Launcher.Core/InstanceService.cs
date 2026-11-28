@@ -4,6 +4,7 @@ namespace iFIC.Launcher.Core;
 
 public sealed class InstanceService
 {
+    internal static readonly Guid SharedGameFolderLock = new("3a99ad8d-c4b3-4f89-82bf-c16b41dbeaeb");
     private static readonly string[] PlayerFolders = ["saves", "mods", "resourcepacks", "shaderpacks", "config", "screenshots"];
     private static readonly string[] PlayerFiles = ["options.txt", "optionsof.txt", "servers.dat", "icon.png"];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> busy = new();
@@ -15,7 +16,59 @@ public sealed class InstanceService
         return new Lease(() => busy.TryRemove(id, out _));
     }
 
-    public string Folder(string root, InstanceConfig instance) => SafePath.Under(root, "instances/" + instance.Id.ToString("N"));
+    internal IDisposable Enter(string root, Guid id)
+    {
+        var local = Enter(id);
+        try
+        {
+            var locks = SafePath.Under(root, "instance-locks");
+            Directory.CreateDirectory(locks);
+            FileStream file;
+            try
+            {
+                file = new FileStream(SafePath.Under(locks, $"{id:N}.lock"), FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException error) when ((error.HResult & 0xffff) is 11 or 13 or 32 or 33)
+            {
+                throw new InstanceInUseException(error);
+            }
+            return new Lease(() =>
+            {
+                try { file.Dispose(); }
+                finally { local.Dispose(); }
+            });
+        }
+        catch
+        {
+            local.Dispose();
+            throw;
+        }
+    }
+
+    public string Folder(string root, InstanceConfig instance) =>
+        instance.LocalVersion is { UseSourceFolder: true } local
+            ? LocalVersions.Folder(root, local)
+            : PrivateFolder(root, instance);
+
+    internal static string PrivateFolder(string root, InstanceConfig instance) =>
+        SafePath.Under(root, "instances/" + instance.Id.ToString("N"));
+
+    public bool HasPrivateFolder(string root, InstanceConfig instance)
+    {
+        try { return Directory.Exists(PrivateFolder(root, instance)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
+    }
+
+    public string GameFolder(LauncherSettings settings, InstanceConfig instance) =>
+        settings.VersionIsolation ? Folder(settings.GameDirectory, instance) : settings.GameDirectory;
+
+    public bool HasPlayerData(string root, InstanceConfig instance)
+    {
+        var folder = Folder(root, instance);
+        return PlayerFolders.Any(name => Directory.Exists(Path.Combine(folder, name))) ||
+            PlayerFiles.Any(name => File.Exists(Path.Combine(folder, name)));
+    }
 
     public InstanceConfig Create(string name, GameVersion game, LoaderKind loader, LoaderVersion? version)
     {
@@ -27,8 +80,10 @@ public sealed class InstanceService
 
     public async Task<InstanceConfig> DuplicateAsync(string root, InstanceConfig instance, string name, CancellationToken token)
     {
-        using var lease = Enter(instance.Id);
-        var copy = instance with { Id = Guid.NewGuid(), Name = ValidateName(name), LastPlayed = null, Installed = false };
+        using var lease = Enter(root, instance.Id);
+        var copy = instance with { Id = Guid.NewGuid(), Name = ValidateName(name), LastPlayed = null,
+            Installed = instance.LocalVersion is not null && instance.Installed,
+            LocalVersion = instance.LocalVersion is { } local ? local with { UseSourceFolder = false } : null };
         await CopyPlayerDataAsync(Folder(root, instance), Folder(root, copy), token);
         return copy;
     }
@@ -72,7 +127,9 @@ public sealed class InstanceService
 
     public void Delete(string root, InstanceConfig instance)
     {
-        using var lease = Enter(instance.Id);
+        if (instance.LocalVersion is { UseSourceFolder: true })
+            throw new InvalidOperationException("This version is managed in the game directory.");
+        using var lease = Enter(root, instance.Id);
         var folder = Folder(root, instance);
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
     }
@@ -120,6 +177,9 @@ public sealed class InstanceService
         public void Dispose() => Interlocked.Exchange(ref action, null)?.Invoke();
     }
 }
+
+public sealed class InstanceInUseException(Exception? error)
+    : InvalidOperationException("This version is already running or being modified. Open a separate version for another game.", error);
 
 internal static class JsonFields
 {

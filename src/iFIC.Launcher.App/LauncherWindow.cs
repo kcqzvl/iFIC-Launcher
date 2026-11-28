@@ -26,7 +26,7 @@ internal sealed partial class LauncherWindow : Window
     private const int HeaderHorizontalPadding = 16;
     private const int NavigationTop = HeaderHeight + 8;
     private const int MaxLauncherTitleLength = 25;
-    private const int PageTransitionMilliseconds = 225;
+    private const int PageTransitionMilliseconds = 200;
     private const string DefaultLauncherTitle = "Minecraft Launcher";
     private readonly LauncherViewModel model;
     private readonly StackPanel navigation = new() { Spacing = 6 };
@@ -41,13 +41,16 @@ internal sealed partial class LauncherWindow : Window
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
     private readonly Bitmap portrait;
+    private readonly Bitmap pastelBrandIcon;
+    private readonly Bitmap rainbowBrandIcon;
+    private readonly Bitmap whiteBrandIcon;
+    private readonly BrandIconImage brand = BrandImage(32);
     private readonly TextBlock context = new();
+    private readonly Action updateWindowButtonLabels;
     private readonly AcrylicSurface sidebar;
     private readonly AcrylicSurface pageBackground;
-    private readonly Border divider;
     private TextBox? logView;
     private Section section;
-    private ResourceKind resourceKind;
     private GameVersion[] versions = [];
     private bool refreshQueued;
     private Action<Visual?>? dismissHomePanels;
@@ -57,12 +60,10 @@ internal sealed partial class LauncherWindow : Window
     internal Bitmap BlurredWallpaper { get; private set; }
     internal LauncherPalette CurrentPalette => palette;
 
-    private enum Section { Home, Instances, Downloads, Resources, Accounts, Settings }
+    private enum Section { Home, Instances, VersionDetails, Downloads, Extensions, Accounts, Settings }
 
-    private IBrush Muted => palette.MutedBrush;
     private IBrush Blue => palette.AccentBrush;
     private static readonly IBrush Pale = Brush.Parse("#F0F2FF");
-    private readonly SolidColorBrush Chrome = new(Color.Parse("#CBD3F4"));
 
     internal LauncherWindow(LauncherViewModel model)
     {
@@ -75,28 +76,44 @@ internal sealed partial class LauncherWindow : Window
         MinHeight = 630;
 
         wallpaper = LoadWallpaper(Settings.WallpaperPath);
-        BlurredWallpaper = SampleWallpaper(wallpaper);
-        wallpaperColor = LauncherPalette.FromWallpaper(BlurredWallpaper);
+        BlurredWallpaper = CreateWallpaperSample();
         ApplyTheme(Settings);
         portrait = Bitmap("hanaei-avatar.png");
         var layout = new Grid { ColumnDefinitions = new($"{SidebarWidth},*"), RowDefinitions = new($"{HeaderHeight},*,Auto"),
             Background = new ImageBrush(wallpaper) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Bottom } };
         WallpaperHost = layout;
-        pageBackground = new AcrylicSurface(palette, null, ThemeLayer.Background) { IsHitTestVisible = false, Opacity = 0 };
+        BackdropChanged += RefreshProgressColors;
+        layout.SizeChanged += (_, _) =>
+        {
+            RefreshControlColors();
+            BackdropChanged?.Invoke();
+        };
+        progress.SizeChanged += (_, _) => RefreshProgressColors();
+        progress.EffectiveViewportChanged += (_, _) => RefreshProgressColors();
+        pageBackground = new AcrylicSurface(palette, null, ThemeLayer.Background, usesFrameTint: false)
+            { IsHitTestVisible = false, Opacity = 0 };
         Grid.SetRowSpan(pageBackground, 3);
         Place(layout, pageBackground, 0, 1);
-        divider = new Border { Height = 2, Margin = new(13, 0, 13, 6), Background = LauncherPalette.Brush(palette.Base, 165) };
-        var brand = Icon("brand", 27, Chrome);
-        brand.HorizontalAlignment = HorizontalAlignment.Center;
-        brand.VerticalAlignment = VerticalAlignment.Center;
+        var divider = new Border
+        {
+            Height = 2, Margin = new(13, 0, 13, 6),
+            RenderTransform = new TranslateTransform(0, -4), Background = palette.SidebarDivider
+        };
+        pastelBrandIcon = Bitmap("ific-launcher.png");
+        rainbowBrandIcon = Bitmap("ific-launcher-rainbow.png");
+        whiteBrandIcon = Bitmap("ific-launcher-white.png");
+        var startupBrand = BrandBitmap(Settings.BrandIcon);
+        base.Icon = new WindowIcon(startupBrand);
+        if (Application.Current is { } app) app.Resources["LauncherWindowIcon"] = base.Icon;
+        brand.Source = startupBrand;
         sidebar = new AcrylicSurface(palette, Stack(0,
-            new Border { Height = HeaderHeight, Child = brand }, divider, navigation), ThemeLayer.Page);
+            new Border { Height = HeaderHeight, Child = brand }, divider, navigation), ThemeLayer.Page, usesFrameTint: false);
         sidebar.SetFrame(new(0), new(0, 0, 1, 0));
         Grid.SetRowSpan(sidebar, 3);
         Place(layout, sidebar, 0, 0);
         var headerContent = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12 };
         Place(headerContent, context, 0, 0);
-        var windowButtons = WindowButtons();
+        var windowButtons = WindowButtons(out updateWindowButtonLabels);
         Place(headerContent, windowButtons, 0, 1);
         var header = new Border
         {
@@ -114,12 +131,11 @@ internal sealed partial class LauncherWindow : Window
         };
         context.VerticalAlignment = VerticalAlignment.Center;
         context.HorizontalAlignment = HorizontalAlignment.Left;
-        context.Foreground = Chrome;
+        context.Foreground = palette.ButtonInk;
         context.FontSize = 16;
         context.FontWeight = FontWeight.SemiBold;
         context.MaxLines = 1;
         context.TextTrimming = TextTrimming.CharacterEllipsis;
-        context.Effect = ChromeShadow();
         var titleOffset = new TranslateTransform();
         context.RenderTransform = titleOffset;
         context.LayoutUpdated += (_, _) =>
@@ -174,9 +190,11 @@ internal sealed partial class LauncherWindow : Window
             wallpaper.Dispose();
             BlurredWallpaper.Dispose();
             portrait.Dispose();
+            pastelBrandIcon.Dispose();
+            rainbowBrandIcon.Dispose();
+            whiteBrandIcon.Dispose();
         };
         model.PropertyChanged += ModelChanged;
-        model.LogReceived += _ => RefreshLog();
         Closing += (_, e) =>
         {
             if (!model.Busy) return;
@@ -187,12 +205,12 @@ internal sealed partial class LauncherWindow : Window
         CreateSectionView();
         pageHost.PageTransition = new CrossFade(TimeSpan.FromMilliseconds(PageTransitionMilliseconds))
         {
-            FadeInEasing = new QuadraticEaseInOut(),
+            FadeInEasing = new QuadraticEaseOut(),
             FadeOutEasing = new QuadraticEaseOut()
         };
         pageBackground.Transitions = new Transitions { new DoubleTransition
         {
-            Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(235), Easing = new CubicEaseInOut()
+            Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(PageTransitionMilliseconds), Easing = new QuadraticEaseOut()
         } };
     }
 
@@ -223,7 +241,7 @@ internal sealed partial class LauncherWindow : Window
             return;
         }
         UpdateStatus(args.PropertyName == nameof(LauncherViewModel.Message));
-        if (section == Section.Home && args.PropertyName is nameof(LauncherViewModel.Busy) or nameof(LauncherViewModel.GameRunning))
+        if (section == Section.Home && args.PropertyName == nameof(LauncherViewModel.Busy))
         {
             updateHomeActivity?.Invoke();
             return;
@@ -235,6 +253,7 @@ internal sealed partial class LauncherWindow : Window
                 if (settingsSave is { } save) save.IsEnabled = !model.Busy;
                 return;
             }
+            if (section == Section.Extensions) return;
             if (refreshQueued) return;
             refreshQueued = true;
             Dispatcher.UIThread.Post(() =>
@@ -257,7 +276,9 @@ internal sealed partial class LauncherWindow : Window
         }
         scroll.StopWheel();
         section = value;
+        if (section is Section.Home or Section.Instances) model.RefreshVersions();
         pageBackground.Opacity = section == Section.Home ? 0 : 1;
+        BackdropChanged?.Invoke();
         CreateSectionView(animate: true);
         if (section == Section.Downloads) _ = RefreshDownloadVersionsAsync();
     }
@@ -269,10 +290,9 @@ internal sealed partial class LauncherWindow : Window
         scroll = new SmoothScrollViewer { Content = page, Padding = new(24, 12, 24, 24), Background = Brushes.Transparent };
         Render();
         Control view = section == Section.Home ? home : scroll;
+        if (animate) view.RenderTransform = new TranslateTransform(0, -5);
         pageHost.Content = view;
         if (!animate) return;
-        var offset = new TranslateTransform(0, -8);
-        view.RenderTransform = offset;
         var settle = new Animation
         {
             Duration = TimeSpan.FromMilliseconds(PageTransitionMilliseconds),
@@ -280,14 +300,14 @@ internal sealed partial class LauncherWindow : Window
             Easing = new CubicEaseOut(),
             Children =
             {
-                new KeyFrame { Cue = new Cue(0), Setters = { new Setter(TranslateTransform.YProperty, -8d) } },
+                new KeyFrame { Cue = new Cue(0), Setters = { new Setter(TranslateTransform.YProperty, -5d) } },
                 new KeyFrame { Cue = new Cue(1), Setters = { new Setter(TranslateTransform.YProperty, 0d) } }
             }
         };
         _ = settle.RunAsync(view);
     }
 
-    private void Render()
+    private void Render(LauncherSettings? settingsDraft = null)
     {
         RefreshAppearance();
         navigation.Children.Clear();
@@ -297,13 +317,13 @@ internal sealed partial class LauncherWindow : Window
         var nav = new[]
         {
             (Section.Home, T("启动", "Launch"), "play"), (Section.Instances, T("版本设置", "Version settings"), "sliders"),
-            (Section.Downloads, T("下载", "Downloads"), "download"), (Section.Resources, T("拓展", "Extensions"), "puzzle"),
+            (Section.Downloads, T("下载", "Downloads"), "download"), (Section.Extensions, T("拓展", "Extensions"), "puzzle"),
             (Section.Settings, T("设置", "Settings"), "settings")
         };
         foreach (var (target, title, icon) in nav)
         {
-            var selected = target == section;
-            var button = ChromeButton(title, Icon(icon, 16, Chrome), () => Navigate(target));
+            var selected = target == section || target == Section.Instances && section == Section.VersionDetails;
+            var button = ChromeButton(title, Icon(icon, 16), () => Navigate(target));
             button.Width = button.Height = 38;
             button.Template = AcrylicSurface.ButtonTemplate;
             ToolTip.SetTip(button, null);
@@ -318,7 +338,7 @@ internal sealed partial class LauncherWindow : Window
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = MotionSurface(Label(title, Pale, 13, FontWeight.SemiBold), new(0, 8, 8, 0), new(12, 7))
+                Child = MotionSurface(Label(title, 13, FontWeight.SemiBold), new(0, 8, 8, 0), new(12, 7))
             };
             navigationHints.Children.Add(new Grid { Height = 38, Children = { hint } });
             button.PointerEntered += (_, _) =>
@@ -330,7 +350,7 @@ internal sealed partial class LauncherWindow : Window
                     if (!button.IsAttachedToVisualTree() || !button.IsPointerOver) return;
                     activeHint = hint;
                     hint.Show(true);
-                }, TimeSpan.FromMilliseconds(105));
+                }, TimeSpan.FromMilliseconds(90));
             };
             button.PointerExited += (_, _) =>
             {
@@ -342,6 +362,7 @@ internal sealed partial class LauncherWindow : Window
             navigation.Children.Add(cell);
         }
         UpdateLauncherTitle();
+        updateWindowButtonLabels();
         updateDownloadPage = null;
         page.Children.Clear();
         dismissHomePanels = null;
@@ -351,10 +372,11 @@ internal sealed partial class LauncherWindow : Window
         {
             case Section.Home: Home(); break;
             case Section.Instances: Instances(); break;
+            case Section.VersionDetails: VersionDetails(); break;
             case Section.Downloads: DownloadsPage(); break;
-            case Section.Resources: ResourcesPage(); break;
+            case Section.Extensions: ExtensionsPage(); break;
             case Section.Accounts: AccountsPage(); break;
-            case Section.Settings: SettingsPage(); break;
+            case Section.Settings: SettingsPage(settingsDraft); break;
         }
         UpdateStatus();
     }
@@ -362,25 +384,34 @@ internal sealed partial class LauncherWindow : Window
     private void Instances()
     {
         Heading(T("版本选择", "Version selection"), Row(
+            Button(T("刷新版本", "Refresh versions"), () =>
+            {
+                model.RefreshVersions();
+                RefreshRows();
+            }, icon: "refresh", available: true),
             Button(T("导入版本", "Import"), ImportInstance, icon: "folder"),
             Button(T("新建版本", "New version"), () => Navigate(Section.Downloads), "accent", "plus")),
-            T("默认开启版本隔离  如有需求请去设置更改", "Version isolation is on by default. Change it in Settings if needed."));
-        if (model.State.Instances.Length == 0)
+            Settings.VersionIsolation
+                ? T("已开启版本隔离  如有需求请去设置更改", "Version isolation is on. Change it in Settings if needed.")
+                : T("已关闭版本隔离  当前共用游戏目录", "Version isolation is off. Versions share the game directory."));
+        RefreshRows();
+
+        void RefreshRows()
         {
-            page.Children.Add(Empty(T("暂无本地版本", "No local versions"), "boxes"));
-            return;
-        }
-        foreach (var instance in model.State.Instances)
-        {
-            var active = instance.Id == model.CurrentInstance?.Id;
-            var actions = Row(
-                ActionIcon(T("打开目录", "Open folder"), "folder", () => { Open(model.Instances.Folder(Settings.GameDirectory, instance), true); return Task.CompletedTask; }),
-                ActionIcon(T("复制版本", "Duplicate version"), "copy", () => DuplicateInstance(instance)),
-                ActionIcon(T("编辑版本", "Edit version"), "edit", () => EditInstance(instance)),
-                ActionIcon(T("删除版本", "Delete version"), "trash", () => DeleteInstance(instance)),
-                Button(instance.Installed ? T("修复", "Repair") : T("安装", "Install"), () => model.InstallAsync(instance), icon: "download"));
-            if (!active) actions.Children.Add(Button(T("选用", "Select"), () => model.SelectInstance(instance.Id), "accent", "check"));
-            page.Children.Add(Item(Describe(instance) + (active ? T("    当前选中", "    Selected") : ""), instance.Name, actions));
+            var available = model.Versions.ToArray();
+            page.Children.RemoveRange(1, page.Children.Count - 1);
+            if (available.Length == 0)
+            {
+                page.Children.Add(Empty(T("暂无本地版本", "No local versions"), "boxes"));
+                return;
+            }
+            var selected = model.CurrentInstance?.Id;
+            foreach (var instance in available)
+            {
+                var active = instance.Id == selected;
+                var settings = Button(T("设置", "Settings"), () => OpenVersionDetails(instance), icon: "settings", available: true);
+                page.Children.Add(Item(Describe(instance) + (active ? T("    当前选中", "    Selected") : ""), instance.Name, settings));
+            }
         }
     }
 
@@ -390,6 +421,14 @@ internal sealed partial class LauncherWindow : Window
             { Title = T("选择包含版本 JSON 的文件夹", "Choose a folder containing its version JSON"), AllowMultiple = false })).FirstOrDefault();
         var path = folder?.TryGetLocalPath();
         if (path is null) return;
+        model.RefreshVersions();
+        var existing = model.Versions.FirstOrDefault(version => version.LocalVersion is { UseSourceFolder: true } source &&
+            LocalVersions.SameDirectory(path, LocalVersions.Folder(Settings.GameDirectory, source)));
+        if (existing is not null)
+        {
+            model.SelectInstance(existing.Id);
+            return;
+        }
         await model.RunAsync(async (_, token) =>
         {
             model.AddInstance(await model.Instances.ImportAsync(Settings.GameDirectory, path, token));
@@ -400,6 +439,7 @@ internal sealed partial class LauncherWindow : Window
     private async Task DuplicateInstance(InstanceConfig instance)
     {
         var name = new TextBox { Text = instance.Name + T(" 副本", " copy") };
+        InlineEdit.TrackDraft(name, InlineSaveHint);
         if (!await Dialog(T("复制版本", "Duplicate version"), Field(T("版本名称", "Version name"), name))) return;
         await model.RunAsync(async (_, token) => model.AddInstance(
             await model.Instances.DuplicateAsync(Settings.GameDirectory, instance, name.Text ?? "", token)));
@@ -408,23 +448,27 @@ internal sealed partial class LauncherWindow : Window
     private async Task EditInstance(InstanceConfig instance)
     {
         var name = new TextBox { Text = instance.Name };
+        InlineEdit.TrackDraft(name, InlineSaveHint);
         var memoryOverride = new CheckBox
         {
             Content = T("使用此版本的内存设置", "Use memory settings for this version"),
             IsChecked = GameMemory.UsesVersionOverride(instance)
         };
-        var memory = new NumericUpDown
+        var memory = new InlineNumber(InlineSaveHint)
         {
             Value = instance.MemoryMiB, Minimum = GameMemory.MinimumMiB, Maximum = GameMemory.MaximumMiB,
-            Increment = 256, IsEnabled = memoryOverride.IsChecked == true, ShowButtonSpinner = false
+            Increment = 256, IsEnabled = memoryOverride.IsChecked == true, ShowButtonSpinner = false, AllowSpin = false,
+            NumberFormat = model.Language.Culture.NumberFormat
         };
         memoryOverride.IsCheckedChanged += (_, _) => memory.IsEnabled = memoryOverride.IsChecked == true;
         var java = new TextBox { Text = instance.JavaPath, PlaceholderText = T("自动", "Automatic") };
+        var setPickedJava = InlineEdit.TrackDraft(java, InlineSaveHint);
         var pickJava = ActionIcon(T("选择 Java", "Choose Java"), "folder", async () =>
         {
-            if (await PickFile(T("选择 Java 可执行文件", "Choose Java executable")) is { } file) java.Text = file;
+            if (await PickFile(T("选择 Java 可执行文件", "Choose Java executable")) is { } file) setPickedJava(file);
         });
         var arguments = new TextBox { Text = string.Join('\n', instance.JvmArguments ?? []), AcceptsReturn = true, MinHeight = 85 };
+        InlineEdit.TrackDraft(arguments, T("回车保存，Esc 取消，Shift+Enter 换行。", "Enter to save, Esc to cancel, Shift+Enter for a new line."));
         var fields = Stack(12, Field(T("版本名称", "Version name"), name),
             Stack(4, memoryOverride, Field(T("最大内存 (MiB)", "Maximum RAM (MiB)"), memory)),
             Field(T("Java 路径", "Java path"), Bar(java, pickJava)), Field(T("JVM 参数（每行一项）", "JVM arguments (one per line)"), arguments));
@@ -441,25 +485,31 @@ internal sealed partial class LauncherWindow : Window
     private async Task DeleteInstance(InstanceConfig instance)
     {
         if (await Dialog(T("删除版本", "Delete version"),
-            Label(T($"删除「{instance.Name}」及其存档和资源？", $"Delete {instance.Name}, including its saves and resources?"), Pale),
-            T("删除", "Delete"))) model.RemoveInstance(instance);
+            Label(T($"删除「{instance.Name}」及其存档和资源？", $"Delete {instance.Name}, including its saves and resources?")),
+            T("删除", "Delete")))
+        {
+            model.RemoveInstance(instance);
+            Navigate(Section.Instances);
+        }
     }
 
     private string Describe(InstanceConfig instance) =>
         $"{instance.GameVersion}  /  {LoaderName(instance.Loader)}" +
         (instance.LoaderVersion is null ? "" : $" {instance.LoaderVersion}") +
-        (instance.Installed ? T("  /  已安装", "  /  Installed") : T("  /  待安装", "  /  Not installed"));
+        (instance.Installed ? T("  /  已安装", "  /  Installed") : instance.LocalVersion is not null
+            ? T("  /  本地版本 · 需补齐文件", "  /  Local version · Files required")
+            : T("  /  待安装", "  /  Not installed"));
 
     private string LoaderName(LoaderKind loader) => loader == LoaderKind.Vanilla ? T("原版", "Vanilla") : loader.ToString();
 
     private void Heading(string title, Control? action = null, string? hint = null)
     {
-        var titleLabel = Label(title, Pale, 27);
+        var titleLabel = Label(title, 27);
         Control heading = titleLabel;
         if (hint is not null)
         {
             var text = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 16 };
-            var hintLabel = Label(hint, Muted, 12);
+            var hintLabel = Label(hint, 12);
             hintLabel.VerticalAlignment = VerticalAlignment.Center;
             titleLabel.VerticalAlignment = VerticalAlignment.Center;
             Place(text, titleLabel, 0, 0);
@@ -475,9 +525,9 @@ internal sealed partial class LauncherWindow : Window
         surface.SetFrame(new(8), new(1));
         return surface;
     }
-    private Control Empty(string title, string icon) => Panel(Stack(12, Icon(icon, 22, Blue), Label(title, Muted)), 20);
+    private Control Empty(string title, string icon) => Panel(Stack(12, Icon(icon, 22), Label(title)), 20);
     private Control Item(string description, string title, Control actions) => Panel(
-        Bar(Stack(5, Label(title, Pale, 15, FontWeight.SemiBold), Label(description, Muted, 12)), actions));
+        Bar(Stack(5, Label(title, 15, FontWeight.SemiBold), Label(description, 12)), actions));
     private static StackPanel Stack(double spacing, params Control[] controls)
     {
         var panel = new StackPanel { Spacing = spacing };
@@ -505,11 +555,11 @@ internal sealed partial class LauncherWindow : Window
         Grid.SetColumn(child, column);
         grid.Children.Add(child);
     }
-    private StackPanel Field(string title, Control content) => Stack(5, Label(title, Muted, 13), content);
-    private static TextBlock Label(string text, IBrush? color = null, double size = 14, FontWeight weight = FontWeight.Normal,
+    private StackPanel Field(string title, Control content) => Stack(5, Label(title, 13), content);
+    private static TextBlock Label(string text, double size = 14, FontWeight weight = FontWeight.Normal,
         Thickness? margin = null) => new()
     {
-        Text = text, Foreground = color ?? Pale, FontWeight = weight, FontSize = size,
+        Text = text, FontWeight = weight, FontSize = size,
         TextWrapping = TextWrapping.Wrap, Margin = margin ?? default
     };
 
@@ -518,27 +568,15 @@ internal sealed partial class LauncherWindow : Window
 
     private Button Button(string title, Func<Task> action, string? style = null, string? icon = null, bool available = false)
     {
-        var button = new Button { IsEnabled = available || !model.Busy };
+        var button = new Button { IsEnabled = available || !model.Busy, Foreground = palette.ButtonInk };
         button.Content = icon is null ? title : Inline(8, Icon(icon, 16), Label(title));
+        if (title.Length > 0) Avalonia.Automation.AutomationProperties.SetName(button, title);
         if (style is not null)
         {
             button.Classes.Add(style);
-            if (style is "accent" or "launch")
-            {
-                button.Background = palette.Action;
-                button.Foreground = Pale;
-                button.BorderBrush = palette.Frame;
-                button.BorderThickness = new(1);
-            }
-            else if (style == "nav")
+            if (style.StartsWith("window-button", StringComparison.Ordinal))
             {
                 button.Background = Brushes.Transparent;
-                button.Foreground = Blue;
-            }
-            else if (style.StartsWith("window-button", StringComparison.Ordinal))
-            {
-                button.Background = Brushes.Transparent;
-                button.Foreground = Brush.Parse("#D3D9FF");
                 button.BorderThickness = new(0);
             }
         }
@@ -560,17 +598,18 @@ internal sealed partial class LauncherWindow : Window
         return button;
     }
 
-    private async Task<bool> Dialog(string title, Control content, string? accept = null)
+    private async Task<bool> Dialog(string title, Control content, string? accept = null, Action<Button>? setupAccept = null)
     {
         var dialog = new Window { Title = title, Width = 515, SizeToContent = SizeToContent.Height,
             MaxHeight = Math.Max(380, Bounds.Height - 50), CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var done = Button(accept ?? T("确定", "Confirm"), () => dialog.Close(true), "accent", available: true);
         done.IsDefault = true;
+        setupAccept?.Invoke(done);
         var back = Button(T("取消", "Cancel"), () => dialog.Close(false), available: true);
         back.IsCancel = true;
         var buttons = Row(back, done);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var dialogBody = Stack(16, Label(title, Pale, 20, FontWeight.SemiBold), content, buttons);
+        var dialogBody = Stack(16, Label(title, 20, FontWeight.SemiBold), content, buttons);
         dialogBody.Margin = new(20);
         dialog.Content = new ScrollViewer { Content = dialogBody };
         return await dialog.ShowDialog<bool>(this);
@@ -596,30 +635,33 @@ internal sealed partial class LauncherWindow : Window
         return line;
     }
 
-    private Control WindowButtons()
+    private Control WindowButtons(out Action updateLabels)
     {
-        var minimize = ChromeButton(T("最小化", "Minimize"),
-            new Border { Width = 8, Height = 1, Background = Chrome }, () => WindowState = WindowState.Minimized);
-        var maximize = ChromeButton(T("最大化或还原", "Maximize or restore"), Icon("maximize", 14, Chrome), ToggleMaximize);
-        var close = ChromeButton(T("关闭", "Close"), Icon("close", 14, Chrome), Close);
+        var minimize = ChromeButton("",
+            new Border { Width = 8, Height = 1, Background = palette.IconInk }, () => WindowState = WindowState.Minimized);
+        var maximize = ChromeButton("", Icon("maximize", 14), ToggleMaximize);
+        var close = ChromeButton("", Icon("close", 14), Close);
+        updateLabels = () =>
+        {
+            NameButton(minimize, T("最小化", "Minimize"));
+            NameButton(maximize, T("最大化或还原", "Maximize or restore"));
+            NameButton(close, T("关闭", "Close"));
+        };
         PropertyChanged += (_, change) =>
         {
             if (change.Property == WindowStateProperty)
             {
-                var icon = Icon(WindowState == WindowState.Maximized ? "restore" : "maximize", 14, Chrome);
-                icon.Effect = ChromeShadow();
-                maximize.Content = icon;
+                maximize.Content = Icon(WindowState == WindowState.Maximized ? "restore" : "maximize", 14);
             }
         };
-        foreach (var button in new[] { minimize, maximize, close })
-            ((Control)button.Content!).Effect = ChromeShadow();
         return Inline(0, minimize, maximize, close);
-    }
 
-    private static DropShadowEffect ChromeShadow() => new()
-    {
-        Color = Colors.Black, BlurRadius = 4, Opacity = .60, OffsetY = 1
-    };
+        static void NameButton(Button button, string name)
+        {
+            ToolTip.SetTip(button, name);
+            Avalonia.Automation.AutomationProperties.SetName(button, name);
+        }
+    }
 
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -674,6 +716,59 @@ internal sealed partial class LauncherWindow : Window
         return button;
     }
 
+    private Bitmap BrandBitmap(LauncherBrandIcon icon) => icon switch
+    {
+        LauncherBrandIcon.Pastel => pastelBrandIcon,
+        LauncherBrandIcon.White => whiteBrandIcon,
+        _ => rainbowBrandIcon
+    };
+
+    private static BrandIconImage BrandImage(double size, Bitmap? source = null)
+    {
+        var image = new BrandIconImage
+        {
+            Source = source, Width = size, Height = size, UseLayoutRounding = true,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.None);
+        return image;
+    }
+
+    private sealed class BrandIconImage : Control
+    {
+        private static readonly StyledProperty<Bitmap?> SourceProperty =
+            AvaloniaProperty.Register<BrandIconImage, Bitmap?>(nameof(Source));
+
+        static BrandIconImage() => AffectsRender<BrandIconImage>(SourceProperty);
+
+        internal Bitmap? Source
+        {
+            get => GetValue(SourceProperty);
+            set => SetValue(SourceProperty, value);
+        }
+
+        public override void Render(DrawingContext context)
+        {
+            if (Source is not { } source) return;
+            var root = TopLevel.GetTopLevel(this);
+            var scale = root?.RenderScaling ?? 1;
+            var origin = root is null ? default : this.TranslatePoint(default, root) ?? default;
+
+            // The glass assets have a 16-pixel margin in a 256-pixel canvas.
+            const double inset = 1d / 16;
+            const double fill = 1 - 2 * inset;
+            var size = Math.Round(Math.Min(Bounds.Width, Bounds.Height) * fill * scale);
+            if (size <= 0) return;
+            var left = Math.Round((origin.X + Bounds.Width / 2) * scale - size / 2) / scale - origin.X;
+            var top = Math.Round((origin.Y + Bounds.Height / 2) * scale - size / 2) / scale - origin.Y;
+            var destination = new Rect(left, top, size / scale, size / scale);
+            var pixels = source.Size;
+            var pane = new Rect(pixels.Width * inset, pixels.Height * inset, pixels.Width * fill, pixels.Height * fill);
+            using (context.PushClip(destination))
+                context.DrawImage(source, pane, destination);
+        }
+    }
+
     private static Bitmap Bitmap(string name)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", name);
@@ -682,14 +777,15 @@ internal sealed partial class LauncherWindow : Window
             : new Bitmap(AssetLoader.Open(new Uri($"avares://iFIC-Launcher/Assets/{name}")));
     }
 
-    private new Control Icon(string name, double size, IBrush? stroke = null)
+    private new Control Icon(string name, double size)
     {
-        // Control paths follow Lucide's 24-unit line grid. The launcher mark is original.
+        // Control paths follow Lucide's 24-unit line grid.
         var path = name switch
         {
             "home" => "M3 10l9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 21v-7h6v7",
             "boxes" => "M12 2l5 3v6l-5 3-5-3V5z M7 11l-5 3v6l5 3 5-3v-6 M17 11l5 3v6l-5 3-5-3 M7 5l5 3 5-3 M12 8v6 M2 14l5 3 5-3 5 3 5-3 M7 17v6 M17 17v6",
             "download" => "M12 3v12m-5-5 5 5 5-5 M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
+            "refresh" => "M20 7v5h-5 M4 17v-5h5 M6 8a7 7 0 0 1 12-2l2 3 M4 15l2 3a7 7 0 0 0 12-2",
             "folder" => "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
             "user" => "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
             "sliders" => "M2 6h4m4 0h12M2 12h10m4 0h6M2 18h4m4 0h12 M8 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M14 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M8 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
@@ -704,18 +800,12 @@ internal sealed partial class LauncherWindow : Window
             "edit" => "M14 5l5 5 M5 19l4-1L20 7l-4-4L5 14z",
             "trash" => "M4 6h16 M9 6V3h6v3 M6 6l1 14h10l1-14 M10 10v6 M14 10v6",
             "search" => "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M15 15l6 6",
-            "brand" => "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10",
             _ => "M5 12h14"
         };
-        return new Viewbox { Width = size, Height = size, Child = new Canvas
+        var shape = new Avalonia.Controls.Shapes.Path
         {
-            Width = 24, Height = 24, Children =
-            {
-                new Avalonia.Controls.Shapes.Path
-                {
-                    Data = Geometry.Parse(path), Stroke = stroke ?? Blue, StrokeThickness = 1.65, StrokeLineCap = PenLineCap.Round
-                }
-            }
-        } };
+            Data = Geometry.Parse(path), Stroke = palette.IconInk, StrokeThickness = 1.65, StrokeLineCap = PenLineCap.Round
+        };
+        return new Viewbox { Width = size, Height = size, Child = new Canvas { Width = 24, Height = 24, Children = { shape } } };
     }
 }

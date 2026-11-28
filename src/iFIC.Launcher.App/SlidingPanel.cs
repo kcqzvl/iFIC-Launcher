@@ -15,10 +15,11 @@ internal sealed class SlidingPanel : Border
     private readonly bool revealToLeft;
     private readonly bool interactive;
     private readonly DoubleTransition transition;
+    private readonly RectangleGeometry revealClip = new();
     private readonly TimeSpan openingDuration;
     private readonly TimeSpan closingDuration;
 
-    internal SlidingPanel(bool revealToLeft, bool interactive = false, int duration = 200, int closeDuration = 155)
+    internal SlidingPanel(bool revealToLeft, bool interactive = false, int duration = 185, int closeDuration = 145)
     {
         this.revealToLeft = revealToLeft;
         this.interactive = interactive;
@@ -30,7 +31,7 @@ internal sealed class SlidingPanel : Border
         {
             Property = RevealProperty,
             Duration = openingDuration,
-            Easing = new CubicEaseInOut()
+            Easing = new CubicEaseOut()
         };
         Transitions = new Transitions { transition };
     }
@@ -83,9 +84,13 @@ internal sealed class SlidingPanel : Border
     {
         var progress = Math.Clamp(Reveal, 0, 1);
         var width = Bounds.Width * progress;
-        Clip = progress == 1 ? null
-            : new RectangleGeometry(new Rect(revealToLeft ? Bounds.Width - width : 0, 0, width, Bounds.Height));
-        Opacity = Math.Min(1, progress * 2);
+        if (progress == 1) Clip = null;
+        else
+        {
+            revealClip.Rect = new Rect(revealToLeft ? Bounds.Width - width : 0, 0, width, Bounds.Height);
+            Clip = revealClip;
+        }
+        Opacity = progress * (2 - progress);
         if (!IsOpen && progress == 0) IsVisible = false;
     }
 }
