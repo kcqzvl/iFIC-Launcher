@@ -1,9 +1,18 @@
 # iFIC Launcher 1.0.0
 
-//本启动器全程使用Vibe Coding制作。
-//作者念念碎：服务器的朋友们推荐我用ai写点什么，有啥bug都写issue里吧！能修就修了，不会修我也会抽空回复+可以的话请外援的！
+iFIC Launcher 是 Minecraft Java 版桌面启动器，支持微软账号登录和离线档案，可安装原版及 Fabric、Quilt、Forge、NeoForge。界面支持简体中文和英文。
 
-iFIC Launcher 是面向 Minecraft Java 版的 Windows、macOS 和 Linux 桌面启动器。界面支持简体中文和英文。
+## 下载
+
+[iFIC Launcher 1.0.0 正式版](https://github.com/kcqzvl/iFIC-Launcher/releases/tag/1.0.0)
+
+| 平台 | 下载 | 打开方式 |
+| --- | --- | --- |
+| Windows x64 | [ific launcher - 1.0.0.exe](https://github.com/kcqzvl/iFIC-Launcher/releases/download/1.0.0/ific.launcher.-.1.0.0.exe) | 双击 EXE 即可运行 |
+| macOS Intel | [iFIC-Launcher-osx-x64.dmg](https://github.com/kcqzvl/iFIC-Launcher/releases/download/1.0.0/iFIC-Launcher-osx-x64.dmg) | 打开 DMG，将应用拖入「应用程序」 |
+| macOS Apple Silicon | [iFIC-Launcher-osx-arm64.dmg](https://github.com/kcqzvl/iFIC-Launcher/releases/download/1.0.0/iFIC-Launcher-osx-arm64.dmg) | 打开 DMG，将应用拖入「应用程序」 |
+
+发行文件已包含 .NET 运行时。Linux 打包暂缓。
 
 ## 使用
 
@@ -19,7 +28,7 @@ iFIC Launcher 是面向 Minecraft Java 版的 Windows、macOS 和 Linux 桌面�
 
 ## 构建与测试
 
-使用 .NET 10 SDK。macOS 的 DMG 需要 `hdiutil`。发行包包含 .NET 运行时。
+使用 .NET 10 SDK。构建 macOS DMG 需要 `hdiutil`。
 
 ```shell
 dotnet test
@@ -28,7 +37,7 @@ dotnet run --project src/iFIC.Launcher.App
 
 | 平台 | 命令 | 发行文件 |
 | --- | --- | --- |
-| Windows x64 | `pwsh -File packaging/package.ps1` | `ific launcher - 1.0.0.exe`，下载后双击运行 |
+| Windows x64 | `pwsh -File packaging/package.ps1` | 单文件 EXE |
 | macOS Intel | `bash packaging/package.sh osx-x64` | DMG |
 | macOS Apple Silicon | `bash packaging/package.sh osx-arm64` | DMG |
 
