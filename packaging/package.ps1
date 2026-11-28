@@ -6,6 +6,12 @@ dotnet publish $app -c Release -r win-x64 --self-contained true -o artifacts/pub
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 $zip = 'artifacts/iFIC-Launcher-win-x64.zip'
 Compress-Archive -Path artifacts/publish/win-x64/* -DestinationPath $zip -Force
+$portableOutput = 'artifacts/publish/win-x64-single-file'
+dotnet publish $app -c Release -r win-x64 --self-contained true -o $portableOutput `
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:IncludeAllContentForSelfExtract=true -p:DebugType=embedded
+if ($LASTEXITCODE -ne 0) { throw 'Single-file publish failed.' }
+Copy-Item (Join-Path $portableOutput 'iFIC-Launcher.exe') 'artifacts/iFIC-Launcher-win-x64-portable.exe' -Force
 $installer = Get-Command iscc -ErrorAction SilentlyContinue
 if (-not $installer) {
     $location = Join-Path $env:ProgramFiles 'Inno Setup 6/ISCC.exe'
