@@ -1,6 +1,8 @@
 # iFIC Launcher 1.0.0
 
-iFIC Launcher 是 Minecraft Java 版桌面启动器，支持微软账号登录和离线档案，可安装原版及 Fabric、Quilt、Forge、NeoForge。界面支持简体中文和英文。
+> **暂不支持正版登录。** 正版登录目前正在审核中，后续更新将提供支持。
+
+iFIC Launcher 是 Minecraft Java 版桌面启动器，支持离线档案，可安装原版及 Fabric、Quilt、Forge、NeoForge。界面支持简体中文和英文。
 
 ## 下载
 
@@ -12,11 +14,11 @@ iFIC Launcher 是 Minecraft Java 版桌面启动器，支持微软账号登录�
 | macOS Intel | [iFIC-Launcher-osx-x64.dmg](https://github.com/kcqzvl/iFIC-Launcher/releases/download/1.0.0/iFIC-Launcher-osx-x64.dmg) | 打开 DMG，将应用拖入「应用程序」 |
 | macOS Apple Silicon | [iFIC-Launcher-osx-arm64.dmg](https://github.com/kcqzvl/iFIC-Launcher/releases/download/1.0.0/iFIC-Launcher-osx-arm64.dmg) | 打开 DMG，将应用拖入「应用程序」 |
 
-发行文件已包含 .NET 运行时。Linux 打包暂缓。
+发行文件自带 .NET 10 运行时，无需单独安装 .NET。Linux 打包暂缓。
 
 ## 使用
 
-1. 打开 iFIC Launcher，在「账户」添加离线档案或正版账号。正版账号默认在系统浏览器完成微软授权，可在「设置 → 正版登录方式」切换为设备码登录。
+1. 打开 iFIC Launcher，在「账户」添加离线档案。
 2. 在「下载」加载版本。选好 Minecraft 版本、加载器及对应版本后，创建并安装本地版本。缺少匹配的 Java 时，启动器会下载 Mojang 提供的运行时。
 3. 从首页启动游戏。「版本选择」自动读取设置中游戏目录的 `versions` 文件夹，并提供导入、复制、修复和单独的 Java 与内存设定。启动失败时可从首页查看游戏日志和崩溃报告。
 
@@ -43,7 +45,7 @@ dotnet run --project src/iFIC.Launcher.App
 
 Windows 和 macOS 构建流程位于 `.github/workflows/build.yml`。输出和 SHA-256 校验清单位于 `artifacts/`。第一次安装游戏需要网络连接。
 
-微软浏览器登录和设备码登录使用构建自带的 iFIC 应用配置，玩家可直接使用微软账号登录。维护者如需替换默认应用，可设置 GitHub 仓库变量 `IFIC_MICROSOFT_CLIENT_ID` 或在本地构建中指定 MSBuild 属性 `IFICMicrosoftClientId`。所用应用需支持个人 Microsoft 账户并具备 Minecraft Java 版登录权限。浏览器登录需在「移动和桌面应用程序」平台登记 `http://localhost/`，回跳端口在登录时由启动器分配。自定义应用也可在「设置 → 正版登录方式 → Client ID 登录」中选择。
+维护者测试正版登录时，可设置 GitHub 仓库变量 `IFIC_MICROSOFT_CLIENT_ID` 或在本地构建中指定 MSBuild 属性 `IFICMicrosoftClientId`。所用应用需支持个人 Microsoft 账户并具备 Minecraft Java 版登录权限。浏览器登录需在「移动和桌面应用程序」平台登记 `http://localhost/`，回跳端口在登录时由启动器分配。自定义应用也可在「设置 → 正版登录方式 → Client ID 登录」中选择。
 
 如果微软页面报告 `redirect_uri` 无效，可在 iFIC 的等待窗口点「改用设备码」。启动器会先复制设备码，然后打开微软验证页。在验证页粘贴设备码并确认即可。维护者可在 Microsoft Entra 检查 `http://localhost/` 是否已登记为移动和桌面应用程序的回跳地址。
 
