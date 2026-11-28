@@ -13,7 +13,7 @@ public sealed class LiveSmoke(ITestOutputHelper output)
         var paths = new LauncherPaths(Path.GetFullPath(configured!));
         var settings = new LauncherSettings(paths.DefaultGameDirectory, ParallelDownloads: 24);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("iFIC-Launcher-Smoketest/0.1.0beta");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("iFIC-Launcher-Smoketest/1.0.0");
         var downloads = new Downloads(http);
         var catalog = new GameCatalog(http, downloads);
         var instances = new InstanceService();

@@ -1,4 +1,4 @@
-# iFIC Launcher 0.1.0beta
+# iFIC Launcher 1.0.0
 
 //本启动器全程使用Vibe Coding制作。
 //作者念念碎：服务器的朋友们推荐我用ai写点什么，有啥bug都写issue里吧！能修就修了，不会修我也会抽空回复+可以的话请外援的！
@@ -28,7 +28,7 @@ dotnet run --project src/iFIC.Launcher.App
 
 | 平台 | 命令 | 发行文件 |
 | --- | --- | --- |
-| Windows x64 | `pwsh -File packaging/package.ps1` | `ific launcher - 0.1.0-beta.exe`，下载后双击运行 |
+| Windows x64 | `pwsh -File packaging/package.ps1` | `ific launcher - 1.0.0.exe`，下载后双击运行 |
 | macOS Intel | `bash packaging/package.sh osx-x64` | DMG |
 | macOS Apple Silicon | `bash packaging/package.sh osx-arm64` | DMG |
 

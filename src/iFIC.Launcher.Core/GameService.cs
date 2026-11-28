@@ -306,7 +306,7 @@ public sealed class GameService(GameCatalog catalog, Downloads downloads, IJavaR
             ["assets_index_name"] = metadata.AssetIndex(root, local: instance.LocalVersion is not null) is { } assetIndex
                 ? Path.GetFileNameWithoutExtension(assetIndex.Path) : metadata.AssetId,
             ["game_assets"] = Path.Combine(root, "assets", "virtual", metadata.AssetId),
-            ["natives_directory"] = natives, ["launcher_name"] = "iFIC Launcher", ["launcher_version"] = "0.1.0beta",
+            ["natives_directory"] = natives, ["launcher_name"] = "iFIC Launcher", ["launcher_version"] = "1.0.0",
             ["classpath"] = classpath, ["classpath_separator"] = Path.PathSeparator.ToString(),
             ["library_directory"] = Path.Combine(root, "libraries"), ["libraries_directory"] = Path.Combine(root, "libraries"),
             ["primary_jar"] = jar

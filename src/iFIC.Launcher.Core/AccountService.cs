@@ -29,7 +29,7 @@ public sealed class AccountService(HttpClient http, CredentialStore credentials)
         .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(item => item.Key == "MicrosoftClientId")?.Value);
     private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> sessions = new();
 
-    static AccountService() => InitializeHelper.Initialize(settings => settings.UserAgent = "iFIC-Launcher/0.1.0beta");
+    static AccountService() => InitializeHelper.Initialize(settings => settings.UserAgent = "iFIC-Launcher/1.0.0");
 
     public AccountProfile Offline(string name)
     {
