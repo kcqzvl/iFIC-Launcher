@@ -2,6 +2,8 @@
 
 > **暂不支持正版登录。** 正版登录目前正在审核中，后续更新将提供支持。
 
+[English](README.en.md)
+
 iFIC Launcher 是 Minecraft Java 版桌面启动器，支持离线档案，可安装原版及 Fabric、Quilt、Forge、NeoForge。界面支持简体中文和英文。
 
 ## 下载
