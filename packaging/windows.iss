@@ -13,6 +13,7 @@ OutputBaseFilename=iFIC-Launcher-win-x64-setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\iFIC-Launcher.exe
+SetupIconFile=..\src\iFIC.Launcher.App\Assets\ific-launcher.ico
 
 [Files]
 Source: "..\artifacts\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
